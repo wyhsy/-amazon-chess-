@@ -66,7 +66,7 @@ def test_position_table_center_scores_higher_than_corner():
 
 def test_position_feature_prefers_center():
     """隔离位置特征：中心棋子应比角落棋子得分高。"""
-    weights = {"mobility": 0.0, "territory": 0.0, "position": 1.0}
+    weights = {"mobility": 0.0, "territory": 0.0, "position": 1.0, "pressure": 0.0}
     evaluator = Evaluator(weights)
 
     center = empty_board()

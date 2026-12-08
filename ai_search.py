@@ -33,12 +33,16 @@ from ai_eval import evaluate
 MATE = 1_000_000
 #: 搜索中的极值
 INF = 10**9
+#: 叶子节点的"轮到谁走"小奖励：抵消奇数深度搜索的奇偶偏差
+TEMPO = 20
 
 #: 难度档位 -> search 参数（ui.py 用 search_by_difficulty 即可，不必自己映射）
 DIFFICULTY_SETTINGS = {
     "easy": {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
-    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 32},
-    "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 64},
+    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
+    # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
+    # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
+    "hard": {"depth": 2, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
 }
 
 #: 最近一次 search 的统计（调试 / 性能基线用，不属于接口契约）
@@ -68,7 +72,7 @@ _CENTER = _build_center_table()
 
 def _move_order_score(move: Move) -> int:
     """纯几何启发式：落点权重高于箭位，越靠中心越优先。"""
-    return _CENTER[idx(*move.dst)] * 2 + _CENTER[idx(*move.arrow)]
+    return _CENTER[idx(*move.dst)] * 3 + _CENTER[idx(*move.arrow)] * 2
 
 
 def _iter_moves(board, color: int):
@@ -118,7 +122,8 @@ def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict):
 
 
 def _negamax(board, color: int, depth: int, alpha: int, beta: int,
-             deadline, ply: int, counter: list, candidate_limit: int | None) -> int:
+             deadline, ply: int, counter: list,
+             candidate_limit: int | None, inner_limit: int | None) -> int:
     """negamax：返回当前走棋方 color 视角的分数。"""
     counter[0] += 1
     if deadline is not None and (counter[0] & 511) == 0 and time.perf_counter() >= deadline:
@@ -129,11 +134,14 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
         # 当前方无路可走 = 当前方输；ply 越大越晚输，分数越高
         return -MATE + ply
     if depth <= 0:
-        return evaluate(board, color)
+        # +TEMPO：当前走棋方还有下一步可走，给一个固定小奖励，
+        # 避免 depth=1/3 的叶子总是"轮到对手"导致先手/后手系统性偏差。
+        return evaluate(board, color) + TEMPO
 
     moves.sort(key=_move_order_score, reverse=True)
-    if candidate_limit:
-        moves = moves[:candidate_limit]
+    limit = inner_limit if inner_limit else candidate_limit
+    if limit:
+        moves = moves[:limit]
 
     best = -INF
     for move in moves:
@@ -141,7 +149,7 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
         try:
             score = -_negamax(
                 board, _other(color), depth - 1, -beta, -alpha,
-                deadline, ply + 1, counter, candidate_limit,
+                deadline, ply + 1, counter, candidate_limit, inner_limit,
             )
         finally:
             undo_move(board, move, color, old)
@@ -155,7 +163,8 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
 
 
 def _search_root(board, color: int, depth: int, deadline,
-                 candidate_limit: int | None, counter: list):
+                 candidate_limit: int | None, inner_limit: int | None,
+                 counter: list):
     """搜索根节点，返回 (最优走法, 是否完整完成)。
 
     超时导致排序/根循环提前结束时，第二个返回值为 False；search 只把完整
@@ -187,7 +196,7 @@ def _search_root(board, color: int, depth: int, deadline,
         try:
             score = -_negamax(
                 board, _other(color), depth - 1, -INF, -alpha,
-                deadline, 1, counter, candidate_limit,
+                deadline, 1, counter, candidate_limit, inner_limit,
             )
         finally:
             undo_move(board, move, color, old)
@@ -198,7 +207,7 @@ def _search_root(board, color: int, depth: int, deadline,
 
 
 def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
-           candidate_limit: int | None = 32):
+           candidate_limit: int | None = 32, inner_limit: int | None = None):
     """返回该方最佳走法；无棋可走返回 None。
 
     参数：
@@ -206,8 +215,9 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         color           该谁走（board.BLACK / board.WHITE）
         depth           最大搜索深度（迭代加深的层数）
         time_limit      思考时间上限（秒），None 表示不限时
-        candidate_limit 每个节点最多展开的候选走法数；默认 32（保证 3 秒内完成），
-                        传 None 表示不裁剪（不推荐：开局全宽 depth=2 会超过 3 秒）
+        candidate_limit 根节点最多展开的候选走法数；默认 32
+        inner_limit     内部节点最多展开的候选走法数；None 表示沿用 candidate_limit
+                        （根多留、内部收窄，是 depth=3 能在 8 秒内跑完的关键）
 
     超时保证：即使 time_limit 很小，也返回一条合法走法（不会返回 None、
     不会崩溃）；只有真正无路可走时才返回 None。
@@ -227,6 +237,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
             "nodes": 0,
             "elapsed": time.perf_counter() - started,
             "candidate_limit": candidate_limit,
+            "inner_limit": inner_limit,
         })
         return None
 
@@ -236,7 +247,9 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
 
     for d in range(1, max(1, int(depth)) + 1):
         try:
-            candidate, finished = _search_root(board, color, d, deadline, candidate_limit, counter)
+            candidate, finished = _search_root(
+                board, color, d, deadline, candidate_limit, inner_limit, counter
+            )
         except _Timeout:
             break
         if candidate is not None:
@@ -255,6 +268,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         "nodes": counter[0],
         "elapsed": time.perf_counter() - started,
         "candidate_limit": candidate_limit,
+        "inner_limit": inner_limit,
     })
     return best
 
