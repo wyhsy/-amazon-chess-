@@ -22,6 +22,7 @@ from rule import (
     is_legal,
     legal_moves,
     piece_targets,
+    shot_targets,
     territory,
     undo_move,
 )
@@ -220,3 +221,82 @@ def test_random_game_50_steps():
     assert board.count(BLACK) == 4, "黑方棋子被吃掉了（规则不允许）"
     assert board.count(ARROW) == steps, "箭头数量必须等于已走步数"
     assert steps > 0
+
+
+# --------------------------------------------------------------- 边界用例
+
+def test_edge_piece_move_counts_on_empty_board():
+    """贴角/贴边/中心的走法数量符合皇后走法。"""
+    board = empty_board()
+    board[idx(0, 0)] = WHITE
+    assert len(piece_targets(board, 0, 0)) == 27, "角落 (0,0) 应是 27 格"
+
+    board = empty_board()
+    board[idx(0, 5)] = WHITE
+    assert len(piece_targets(board, 0, 5)) == 27, "上边中点 (0,5) 应是 27 格"
+
+    board = empty_board()
+    board[idx(5, 5)] = WHITE
+    assert len(piece_targets(board, 5, 5)) == 35, "靠近中心的 (5,5) 应是 35 格"
+
+
+def test_piece_cannot_jump_over_other_piece():
+    """路径上遇到对方棋子也必须停下，不能穿过。"""
+    board = empty_board()
+    board[idx(0, 0)] = WHITE
+    board[idx(0, 2)] = BLACK
+    targets = piece_targets(board, 0, 0)
+
+    assert (0, 1) in targets
+    assert (0, 2) not in targets, "不能落在对方棋子上"
+    assert (0, 3) not in targets, "不能穿过对方棋子"
+
+
+def test_shot_targets_exclude_occupied_cells():
+    """射箭落点不能是箭头或棋子占据的格子。"""
+    board = empty_board()
+    board[idx(5, 5)] = WHITE
+    board[idx(5, 7)] = ARROW
+    board[idx(7, 5)] = BLACK
+
+    targets = shot_targets(board, 5, 5)
+    assert (5, 6) in targets
+    assert (5, 7) not in targets, "箭不能落在已有箭头上"
+    assert (6, 5) in targets
+    assert (7, 5) not in targets, "箭不能落在棋子上"
+
+
+def test_arrow_cannot_be_placed_on_moved_piece():
+    """移动之后落点格被自己占住，箭不能射到脚下。"""
+    board = initial_board()
+    move = legal_moves(board, WHITE)[0]
+
+    moved = board[:]
+    moved[idx(*move.src)] = EMPTY
+    moved[idx(*move.dst)] = WHITE
+    arrows = shot_targets(moved, *move.dst)
+
+    assert move.dst not in arrows, "箭不能射到自己落点"
+    assert is_legal(board, Move(move.src, move.dst, move.dst), WHITE) is False
+
+
+def test_is_legal_rejects_out_of_bounds():
+    """越界坐标不能构成合法走法。"""
+    board = initial_board()
+    bad = Move((-1, 0), (0, 0), (0, 1))
+    assert not is_legal(board, bad, WHITE)
+
+
+def test_do_move_returns_three_old_values_and_undo_restores_arrow():
+    """do_move 返回三元组；undo 后箭头格与棋子全部还原。"""
+    board = initial_board()
+    snapshot = board[:]
+    move = legal_moves(board, WHITE)[0]
+
+    old = do_move(board, move, WHITE)
+    assert len(old) == 3, "do_move 应返回 (起点旧值, 落点旧值, 箭位旧值)"
+    assert board[idx(*move.arrow)] == ARROW
+
+    undo_move(board, move, WHITE, old)
+    assert board == snapshot
+    assert board[idx(*move.arrow)] == EMPTY
