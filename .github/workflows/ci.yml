@@ -17,6 +17,12 @@ jobs:
         # 若感觉 Actions 排队太久，可只保留 ubuntu-latest / 3.11 一组
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.9", "3.11"]
+        exclude:
+          # ubuntu-latest（24.04）上 setup-python 不再提供 Python 3.9 的预编译包，
+          # 会直接失败；改由下面的 ubuntu39 job 在 python:3.9 容器里跑，
+          # check 名称保持 `pytest (ubuntu-latest, Python 3.9)` 不变。
+          - os: ubuntu-latest
+            python-version: "3.9"
 
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +42,38 @@ jobs:
         # 前者会把仓库根加入 sys.path，test/ 里才能 import board / rule
         # （配合 pytest.ini 里的 pythonpath = . 双保险）
         # dummy 驱动让 pygame 能在无显示器的 CI 里被导入
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: python -m pytest -q
+
+      - name: 代码风格检查（不阻塞合并）
+        continue-on-error: true
+        run: |
+          pip install ruff
+          ruff check .
+
+  # 单独跑 Ubuntu + Python 3.9：用官方 python:3.9 容器，绕开 setup-python
+  # 在 ubuntu-24.04 上下载 3.9 失败的问题。
+  ubuntu39:
+    name: pytest (ubuntu-latest, Python 3.9)
+    runs-on: ubuntu-latest
+    container: python:3.9
+
+    steps:
+      - name: 安装 git（actions/checkout 需要）
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git
+
+      - uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: 运行单元测试
         env:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
