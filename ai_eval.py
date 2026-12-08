@@ -10,11 +10,8 @@
     2. **纯函数**：不允许修改传入的 board。
     3. 不允许 import pygame / ui。
 
-已完成：机动性（可走格数差）+ 领地（8 邻域空格差）+ 可调权重框架。
-TODO（@qiqiyuexi —— 见 docs/tasks/M1-任务派发.md 任务卡 3）：
-    1. 把 _position_score 换成真正的**位置权值表**（例如靠近中心/角落的差异化分值）
-    2. 增加更多特征：连通性、空间分割、箭头对己方活动力的影响等
-    3. 通过实际对局调 DEFAULT_WEIGHTS（把实验数据记进报告）
+已完成：机动性（可走格数差）+ 领地（8 邻域空格差）+ 位置权值表 + 可调权重框架。
+后续可继续增加：连通性、空间分割、箭头对己方活动力的影响（M4 调优）。
 """
 
 from __future__ import annotations
@@ -22,11 +19,19 @@ from __future__ import annotations
 from board import BLACK, BOARD_SIZE, WHITE
 from rule import piece_targets, territory
 
+#: 位置权值表（100 格）：中心高、边角低。
+#: 中心 4 格 +8，边上约 0，四角 -8；用于 _position_score。
+POSITION_TABLE = tuple(
+    10 - int(round(2 * (abs(r - 4.5) + abs(c - 4.5))))
+    for r in range(BOARD_SIZE)
+    for c in range(BOARD_SIZE)
+)
+
 # 各项特征的权重（可以调；改动后记得跑 test/test_eval.py）
 DEFAULT_WEIGHTS = {
     "mobility": 1.0,    # 机动性：双方可走格数之差
     "territory": 0.5,   # 领地：8 方向紧邻空格数之差
-    "position": 0.2,    # 位置：目前恒为 0，等权值表补上后生效
+    "position": 1.0,    # 位置：中心/边角权值表（POSITION_TABLE）
 }
 
 
@@ -40,14 +45,16 @@ def _mobility(board, color: int) -> int:
 
 
 def _position_score(board, color: int) -> int:
-    """位置分。
+    """位置分：该方所有棋子所在格的位置权值之和。
 
-    TODO(@qiqiyuexi)：实现位置权值表。提示：
-        - 10×10 棋盘中心区域（如 3~6 行列）给正分，四个角落给负分；
-        - 可以预先算好一张 100 长度的表 POSITION_TABLE，循环累加即可。
-    现在先返回 0，保证整体逻辑能跑通、测试能过。
+    中心格 +8、边约 0、角 -8（见 POSITION_TABLE）。
+    这是纯函数：只读 board，不修改它。
     """
-    return 0
+    total = 0
+    for i, value in enumerate(board):
+        if value == color:
+            total += POSITION_TABLE[i]
+    return total
 
 
 def _white_perspective(board, weights: dict) -> float:
