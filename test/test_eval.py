@@ -13,7 +13,7 @@ TODO(@qiqiyuexi)：往这个文件里补充你自己特征的用例，例如
 
 from __future__ import annotations
 
-from ai_eval import DEFAULT_WEIGHTS, Evaluator, evaluate
+from ai_eval import DEFAULT_WEIGHTS, POSITION_TABLE, Evaluator, evaluate
 from board import ARROW, BLACK, WHITE, empty_board, idx, initial_board
 
 
@@ -55,3 +55,23 @@ def test_weights_have_expected_keys():
     """权重的键名发生变化时提醒一下（AI/报告里都按这些名字引用）。"""
     for key in ("mobility", "territory", "position"):
         assert key in DEFAULT_WEIGHTS
+
+
+def test_position_table_center_scores_higher_than_corner():
+    """位置权值表：中心 > 边 > 角，且长度是 100。"""
+    assert len(POSITION_TABLE) == 100
+    assert POSITION_TABLE[idx(4, 4)] > POSITION_TABLE[idx(0, 4)] > POSITION_TABLE[idx(0, 0)]
+    assert POSITION_TABLE[idx(4, 4)] == POSITION_TABLE[idx(5, 5)], "中心四格应对称"
+
+
+def test_position_feature_prefers_center():
+    """隔离位置特征：中心棋子应比角落棋子得分高。"""
+    weights = {"mobility": 0.0, "territory": 0.0, "position": 1.0}
+    evaluator = Evaluator(weights)
+
+    center = empty_board()
+    center[idx(4, 4)] = WHITE
+    corner = empty_board()
+    corner[idx(0, 0)] = WHITE
+
+    assert evaluator.evaluate(center, WHITE) > evaluator.evaluate(corner, WHITE)
