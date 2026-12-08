@@ -33,7 +33,12 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 
 # 5. 运行游戏
-python main.py
+python main.py                      # 默认：人机对战、普通难度、人类执白
+python main.py --mode pvp           # 人人对战
+python main.py --difficulty hard    # 困难 AI（思考约 2 秒）
+python main.py --color black        # 人类执黑（白方先手，AI 先走）
+
+# 操作：左键选棋子 → 落点 → 箭位；右键 / ESC 取消；R 重新开局
 
 # 6. 运行测试
 pytest -q
@@ -105,9 +110,9 @@ pytest -q
 - [x] 仓库创建、协作规范（README / CONTRIBUTING / CI / 分支保护）
 - [x] 接口契约冻结（`docs/interface.md` v1.0，2026-09-13；v1.1 增补 2026-10-25）
 - [x] **M1 规则地基**：`board.py` + `rule.py` + 单元测试全绿（2026-10-25：25 passed）
-- [ ] **M2 可玩**：`ui.py` 人人对战可下完完整一局（进行中，任务卡见 `docs/tasks/M2-任务派发.md`）
-- [ ] **M3 AI 接入**：Minimax + Alpha-Beta 人机对战
-- [ ] **M4 打磨**：估值调优、难度分级、性能优化、报告与答辩材料
+- [x] **M2 可玩**：`ui.py` 两段式交互、pvp 完整一局、胜负/重开、非法提示（2026-12-08）
+- [x] **M3 AI 接入**：Minimax + Alpha-Beta、pve 完整一局、三档难度、单步 ≤3 秒（2026-12-08）
+- [ ] **M4 打磨**：实验对比表、报告定稿、演示彩排（讲解稿见 `docs/presentation.md`）
 
 里程碑验收标准见 `docs/plan.md`。
 
