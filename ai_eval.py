@@ -16,8 +16,14 @@
 
 from __future__ import annotations
 
-from board import BLACK, BOARD_SIZE, WHITE
+from board import BLACK, BOARD_SIZE, CELL_COUNT, EMPTY, WHITE, idx, in_bounds
 from rule import piece_targets, territory
+
+#: 8 邻接方向（用于空格连通块）
+_NEIGHBORS = (
+    (1, 0), (-1, 0), (0, 1), (0, -1),
+    (1, 1), (1, -1), (-1, 1), (-1, -1),
+)
 
 #: 位置权值表（100 格）：中心高、边角低。
 #: 中心 4 格 +8，边上约 0，四角 -8；用于 _position_score。
@@ -29,19 +35,26 @@ POSITION_TABLE = tuple(
 
 # 各项特征的权重（可以调；改动后记得跑 test/test_eval.py）
 DEFAULT_WEIGHTS = {
-    "mobility": 1.0,    # 机动性：双方可走格数之差
+    "mobility": 2.5,    # 机动性：双方可走格数之差（亚马逊棋最核心的优势）
     "territory": 0.5,   # 领地：8 方向紧邻空格数之差
-    "position": 1.0,    # 位置：中心/边角权值表（POSITION_TABLE）
+    "position": 0.5,    # 位置：中心/边角权值表（后期中心会被箭头占据，权重不宜高）
+    "pressure": 3.0,    # 压迫：对手可走格数很低时额外加分（鼓励围死对手）
+    "space": 2.0,       # 空间：棋子所在空区域的连通块大小（长期活动空间）
 }
 
 
-def _mobility(board, color: int) -> int:
-    """该方所有棋子的可走格数之和。"""
-    total = 0
+def _mobility_pair(board) -> tuple:
+    """一次遍历同时算出 (白方 mobility, 黑方 mobility)。"""
+    white = 0
+    black = 0
     for i, value in enumerate(board):
-        if value == color:
-            total += len(piece_targets(board, i // BOARD_SIZE, i % BOARD_SIZE))
-    return total
+        if value == WHITE or value == BLACK:
+            n = len(piece_targets(board, i // BOARD_SIZE, i % BOARD_SIZE))
+            if value == WHITE:
+                white += n
+            else:
+                black += n
+    return white, black
 
 
 def _position_score(board, color: int) -> int:
@@ -57,16 +70,80 @@ def _position_score(board, color: int) -> int:
     return total
 
 
+def _pressure(mobility: int) -> int:
+    """机动性压迫分：可走格数越低，分越高（双方对称，保证零和）。
+
+    阈值 20 是经验值：开局 mobility 约 80~100，后期会降到 20 以下；
+    用 20 而不是 12，让 AI 在空间开始紧张时就警觉，而不是等到快被围死。
+    """
+    return max(0, 20 - mobility)
+
+
+def _space_pair(board) -> tuple:
+    """一次 BFS 同时算出 (白方空间, 黑方空间)。
+
+    先把所有空格按 8 邻接分成连通块，再对每枚棋子取它 8 邻域中最大的块。
+    这样能区分“棋子被箭头分割到小角落”和“棋子身处大片空区域”，
+    比一步 mobility 更能反映长期活动力。纯函数。
+    """
+    size_of = [0] * CELL_COUNT
+    seen = [False] * CELL_COUNT
+
+    for start in range(CELL_COUNT):
+        if board[start] != EMPTY or seen[start]:
+            continue
+        stack = [start]
+        seen[start] = True
+        cells = []
+        while stack:
+            j = stack.pop()
+            cells.append(j)
+            r, c = divmod(j, BOARD_SIZE)
+            for dr, dc in _NEIGHBORS:
+                nr, nc = r + dr, c + dc
+                if in_bounds(nr, nc):
+                    k = idx(nr, nc)
+                    if board[k] == EMPTY and not seen[k]:
+                        seen[k] = True
+                        stack.append(k)
+        size = len(cells)
+        for j in cells:
+            size_of[j] = size
+
+    white_total = 0
+    black_total = 0
+    for i, value in enumerate(board):
+        if value != WHITE and value != BLACK:
+            continue
+        r, c = divmod(i, BOARD_SIZE)
+        best = 0
+        for dr, dc in _NEIGHBORS:
+            nr, nc = r + dr, c + dc
+            if in_bounds(nr, nc):
+                best = max(best, size_of[idx(nr, nc)])
+        if value == WHITE:
+            white_total += best
+        else:
+            black_total += best
+    return white_total, black_total
+
+
 def _white_perspective(board, weights: dict) -> float:
     """永远以白方视角计算一次得分（这样零和一致性自动成立）。"""
     black_territory, white_territory = territory(board)
+    white_mobility, black_mobility = _mobility_pair(board)
+    white_space, black_space = _space_pair(board)
 
     score = 0.0
-    score += weights["mobility"] * (_mobility(board, WHITE) - _mobility(board, BLACK))
+    score += weights["mobility"] * (white_mobility - black_mobility)
     score += weights["territory"] * (white_territory - black_territory)
     score += weights["position"] * (
         _position_score(board, WHITE) - _position_score(board, BLACK)
     )
+    score += weights["pressure"] * (
+        _pressure(black_mobility) - _pressure(white_mobility)
+    )
+    score += weights["space"] * (white_space - black_space)
     return score
 
 
