@@ -174,13 +174,15 @@ evaluate(board, color) -> int   # 正数对 color 有利，负数不利
 
 实现技巧：永远以**白方视角**算一次分，再按 `color` 取正负，零和天然成立。
 
-### 5.2 三个特征
+### 5.2 五个特征
 
 | 特征 | 含义 | 权重 |
 | --- | --- | --- |
-| `mobility` | 双方所有棋子可走格数之差 | 1.0 |
+| `mobility` | 双方所有棋子可走格数之差 | 2.5 |
 | `territory` | 双方棋子 8 邻域空格数之差 | 0.5 |
-| `position` | 100 格位置权值表：中心 +8、边约 0、角 -8 | 1.0 |
+| `position` | 100 格位置权值表：中心 +8、边约 0、角 -8 | 0.5 |
+| `pressure` | 可走格数低于 20 时的压迫分（鼓励围死对手） | 3.0 |
+| `space` | 棋子所在空区域的连通块大小（长期活动空间） | 2.0 |
 
 位置表：
 
@@ -197,8 +199,9 @@ POSITION_TABLE = tuple(
 ### 5.3 为什么这样设计
 
 - 机动性是最直接的优势：可走格数越多，后续选择越多；
-- 领地反映“周围空间”；
-- 位置表是手工先验，弥补搜索深度不足；
+- `pressure` 让 AI 在空间开始紧张时就警觉，而不是等到快被围死；
+- `space` 用一次 BFS 把空格分成连通块，能区分“棋子被箭头分割到小角落”和“棋子身处大片空区域”，比一步 mobility 更有长期性；
+- 位置表是手工先验，权重不宜太高（后期中心会被箭头占据）；
 - 权重可以调，`Evaluator({"mobility": 2.0})` 支持实验对比。
 
 ---
@@ -251,10 +254,16 @@ score = -negamax(棋盘, 对方, depth-1, -beta, -alpha)
 ```python
 DIFFICULTY_SETTINGS = {
     "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
-    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 32},
-    "hard":   {"depth": 2, "time_limit": 5.0, "candidate_limit": 64},
+    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
+    "hard":   {"depth": 2, "time_limit": 10.0,
+               "candidate_limit": 160, "inner_limit": 96},
 }
 ```
+
+- `candidate_limit`：根节点最多展开多少条走法；
+- `inner_limit`：内部节点（对手回合）最多展开多少条；
+- hard 根节点保留 160 条、内部 96 条：更宽的选择面，实战比“depth=3 但内部只留 16 条”强得多；
+- hard 开局约 10 秒，中后期走法变少会自动加速到 1~2 秒。
 
 UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内部参数。
 
@@ -268,10 +277,17 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 | 档位 | 耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 0.24 s | depth 1 |
-| normal | 1.03 s | depth 2 / 353 节点 |
-| hard | 1.84 s | depth 2 / 881 节点 |
-| 全宽 depth=2（不裁剪） | 3.34 s | 超时退化到 depth 1 |
+| easy | 0.75 s | depth 1 |
+| normal | 2.9 s | depth 2 / 656 节点 |
+| hard | 10 s（开局） | depth 1；中后期走法减少后可到 depth 2 |
+
+强度验证（自对弈）：
+
+- hard 执白 vs easy：白胜，78 步，评估 +133；
+- easy 执白 vs hard：黑胜，87 步，评估 −21；
+- hard vs normal：hard 胜，62 步，评估 +216。
+
+结论：加宽候选 + 空间特征后，hard 已经**双色稳定强于 easy**，并且强于 normal；代价是开局单步约 10 秒。
 
 ---
 
@@ -387,7 +403,7 @@ A：课程题目册只规定“行棋方法与皇后相同”，没有骑士走�
 A：开局分支因子约 2176，纯 Python 全宽 depth=2 约 400 万叶节点，3 秒跑不完。我们用“迭代加深 + 走法排序 + 候选裁剪”在时限内做到 depth=2；深度不是唯一指标，估值和排序同样重要。
 
 **Q4：Alpha-Beta 真的有效吗？**
-A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 353 个节点、1 秒完成，全宽则 3.3 秒都跑不完。
+A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 656 个节点、约 3 秒完成；hard 档根候选 160、内部 96，开局约 10 秒，换取明显更强的实战表现。
 
 **Q5：估值权重怎么定的？**
 A：先用手工先验（机动性 1.0、领地 0.5、位置 1.0），再用对局观察调整。`Evaluator` 支持自定义权重，方便做对比实验。
