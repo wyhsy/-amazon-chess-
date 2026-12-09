@@ -12,7 +12,7 @@
 - **一回合**：先移动一枚己方棋子，再从落点射一支箭；箭头变成永久障碍。
 - **胜负**：轮到某方时无任何合法走法，该方判负；双方都无路可走为和棋。领地只用于 AI 估值，**不判胜负**。
 - **技术栈**：Python 3.9+、Pygame、pytest；AI 使用 Minimax + Alpha-Beta。
-- **最终形态**：人人对战（pvp）、人机对战（pve，三档难度）、45 个自动化测试、完整路演材料。
+- **最终形态**：人人对战（pvp）、人机对战（pve，三档难度）、47 个自动化测试、完整路演材料。
 
 ---
 
@@ -25,6 +25,7 @@
 | M3 AI 接入 | Minimax + Alpha-Beta、估值、pve、三档难度 | 开局 2176 条走法，全宽 depth=2 不可行；必须做候选裁剪 |
 | M3 强度调优 | 新增空间/压迫特征、加宽 hard 候选 | depth=3 + 内部只留 16 条会“看得深但看得窄”，反而输给 depth=1 |
 | 收尾 | 文档、测试、CI、路演讲解稿 | CI 的 ubuntu 3.9 用 `python:3.9` 容器绕过 setup-python 失败 |
+| 体验优化 | 根排序缓存、后台线程、悔棋、最后一步标记 | hard 10s→5s，窗口不卡；测试 47 |
 
 ---
 
@@ -47,7 +48,7 @@ pip install -r requirements-dev.txt
 python main.py                      # 人机对战，普通难度，人类执白
 python main.py --mode pvp           # 人人对战
 python main.py --difficulty easy    # 简单 AI（约 0.7 秒/步）
-python main.py --difficulty hard    # 困难 AI（开局约 10 秒/步，中后期 1~2 秒）
+python main.py --difficulty hard    # 困难 AI（开局约 5 秒/步，中后期 1~2 秒）
 python main.py --color black        # 人类执黑，AI 先手
 ```
 
@@ -55,13 +56,15 @@ python main.py --color black        # 人类执黑，AI 先手
 
 - 左键点己方棋子 → 点蓝色高亮落点 → 点橙色高亮箭位；
 - 右键 / ESC 退回上一步；
+- U 悔棋（pve 自动撤到人类回合）；
 - R 重新开局；
+- 最后一步用绿色边框标出；
 - 非法操作只在状态栏提示，不崩溃。
 
 ### 3.3 测试与工具
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q        # 45 passed
+.\.venv\Scripts\python.exe -m pytest -q        # 47 passed
 .\.venv\Scripts\python.exe tools\random_game.py 200   # 无界面随机对局
 ```
 
@@ -298,24 +301,26 @@ score = 2.5 * (white_mobility - black_mobility)
 ```python
 easy:   depth=1, time_limit=1.0,  candidate_limit=24
 normal: depth=2, time_limit=3.0,  candidate_limit=48
-hard:   depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
+hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 ```
 
 实测（本机 Python 3.11，标准开局）：
 
 | 档位 | 开局耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 0.75 s | depth 1 |
-| normal | 2.9 s | depth 2 |
-| hard | 10 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
+| easy | 0.6~0.8 s | depth 1 |
+| normal | 1.8 s | depth 2 |
+| hard | 约 5 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
 
 强度验证（自对弈）：
 
 - hard 执白 vs easy：白胜，78 步，评估 +133；
-- easy 执白 vs hard：黑胜，87 步，评估 −21；
-- hard vs normal：hard 胜，62 步，评估 +216。
+- easy 执白 vs hard：黑胜，81 步，评估 −35；
+- hard vs normal：此前 10 秒宽候选版 hard 胜，62 步，评估 +216。
 
 > 关键踩坑：曾尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1。**候选宽度比盲目加深更重要。**
+
+> 体验优化：根节点排序只做一次（iteration 各层复用），normal 2.4s→1.8s、hard 10s→5s；搜索放到后台线程，hard 思考时窗口不卡，状态栏显示计时。
 
 ---
 
@@ -331,6 +336,7 @@ hard:   depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
 
 - 同一棋子再点一次取消选中；
 - 右键 / ESC 退回上一步；
+- U 悔棋；
 - R 重新开局。
 
 ### 9.2 非法提示
@@ -340,12 +346,12 @@ hard:   depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
 ### 9.3 pve
 
 ```
-人类落子 → 轮到 AI → 状态栏“AI 思考中…” + 刷新画面
-        → search_by_difficulty(...)
-        → AI 落子、切回人类
+人类落子 → 轮到 AI → 启动后台线程
+        → 主循环继续绘制，状态栏“AI 思考中… x.xs / 5s”
+        → search_by_difficulty(...) 完成后应用走法、切回人类
 ```
 
-hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提示。如果后续要完全流畅，可以把搜索放到线程里。
+搜索在 `threading.Thread` 中运行，窗口不会卡死；如果期间按 R 重开，旧线程结果会被丢弃。
 
 ---
 
@@ -356,13 +362,13 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 | `test/test_rule.py` | 19 | 开局、走法数、穿子、箭位、do/undo、围死、和棋、50 步随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、空棋盘、位置表、中心/角落 |
 | `test/test_search.py` | 8 | 合法走法、无路可走、不修改棋盘、超时、候选裁剪、难度入口 |
-| `test/test_ui.py` | 8 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋 |
+| `test/test_ui.py` | 10 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋、悔棋 |
 | `test/test_smoke.py` | 2 | 环境自检 |
 
 运行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 45 passed
+.\.venv\Scripts\python.exe -m pytest -q    # 47 passed
 ```
 
 无头 UI 测试通过 `SDL_VIDEODRIVER=dummy` 创建窗口，不弹真实界面。
@@ -388,7 +394,7 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 ### 12.1 演示前
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 确认 45 passed
+.\.venv\Scripts\python.exe -m pytest -q    # 确认 47 passed
 ```
 
 准备一局 pvp、一局 pve 的录屏备份，防止现场环境问题。
@@ -410,7 +416,7 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 ```
 
 - 人类走一步；
-- 状态栏“AI 思考中…”，开局约 10 秒；
+- 状态栏“AI 思考中… x.xs / 5s”，开局约 5 秒；
 - AI 自动移动 + 射箭。
 
 如果现场不想等，用 `--difficulty normal`（约 3 秒/步）。
@@ -427,13 +433,12 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 
 | 方向 | 收益 | 成本 |
 | --- | --- | --- |
-| 根节点排序缓存 / 置换表 | 减少重复搜索，hard 从 10 秒降到 5 秒左右 | 中 |
-| 搜索放线程 | UI 不再卡顿 | 低 |
+| 置换表 | 缓存重复局面，5 秒内搜索更深 | 中 |
+| 杀手走法 / 历史启发 | 提高剪枝率，间接提升强度 | 中 |
 | 权重实验 | 找到更稳的黑白平衡 | 低（但需要多局对弈） |
-| 杀手走法 / 历史启发 | 提高剪枝率 | 中 |
 | 开局库 | 避免开局弱手 | 低 |
-| 更多评估特征（连通性、箭头封锁） | 提升中后期判断 | 中 |
-| 线程/进度条、悔棋、动画 | 演示体验 | 低 |
+| 更多评估特征（箭头封锁、连通性） | 提升中后期判断 | 中 |
+| 动画、音效、AI 思考进度条 | 演示体验 | 低 |
 
 ---
 

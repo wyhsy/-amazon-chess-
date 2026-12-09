@@ -4,7 +4,7 @@
 
 ## 项目简介
 
-基于 Python + Pygame 的亚马逊棋（Amazon Chess）人机对战游戏：完整棋规、Minimax + Alpha-Beta AI、人人/人机两种模式、三档难度、45 个自动化测试。
+基于 Python + Pygame 的亚马逊棋（Amazon Chess）人机对战游戏：完整棋规、Minimax + Alpha-Beta AI、人人/人机两种模式、三档难度、47 个自动化测试。
 
 ## 技术栈
 
@@ -32,7 +32,7 @@ pip install -r requirements-dev.txt
 python main.py                      # 人机对战，普通难度，人类执白
 python main.py --mode pvp           # 人人对战
 python main.py --difficulty easy    # 简单 AI（约 0.7 秒/步）
-python main.py --difficulty hard    # 困难 AI（开局约 10 秒/步，中后期 1~2 秒）
+python main.py --difficulty hard    # 困难 AI（开局约 5 秒/步，中后期 1~2 秒）
 python main.py --color black        # 人类执黑，AI 先手
 ```
 
@@ -40,13 +40,15 @@ python main.py --color black        # 人类执黑，AI 先手
 
 - 左键点己方棋子 → 点蓝色高亮落点 → 点橙色高亮箭位；
 - 右键 / ESC 退回上一步；
+- U 悔棋（pve 会自动撤到人类回合）；
 - R 重新开局；
+- 最后一步用绿色边框标出；
 - 非法操作只在状态栏提示，不崩溃。
 
 测试与工具：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q          # 45 passed
+.\.venv\Scripts\python.exe -m pytest -q          # 47 passed
 .\.venv\Scripts\python.exe tools\random_game.py 200
 ```
 
@@ -61,12 +63,12 @@ python main.py --color black        # 人类执黑，AI 先手
 ├── rule.py              # 走法生成、合法性、落子/回溯、终局、领地
 ├── ai_eval.py           # 估值函数（5 个特征）与权重
 ├── ai_search.py         # Minimax + Alpha-Beta + 迭代加深 + 时限
-├── ui.py                # Pygame 渲染、三段式点击、pve
+├── ui.py                # Pygame 渲染、三段式点击、pve、悔棋
 ├── test/
 │   ├── test_rule.py     # 19 条：规则、边界、终局、随机对局
 │   ├── test_eval.py     # 8 条：零和、纯函数、位置表
 │   ├── test_search.py   # 8 条：合法走法、超时、难度入口
-│   ├── test_ui.py       # 8 条：无头点击状态机、pve
+│   ├── test_ui.py       # 10 条：无头点击状态机、悔棋、pve
 │   └── test_smoke.py    # 2 条：环境自检
 ├── tools/random_game.py # 控制台随机对局（无界面规则演示）
 ├── docs/
@@ -113,13 +115,14 @@ python main.py --color black        # 人类执黑，AI 先手
 - **搜索**：Minimax + Alpha-Beta；按“移动 + 射箭”拆分搜索层，配合走法排序提升剪枝效率。
 - **评估**：机动性、领地、位置权值、压迫分、空间连通性 5 个特征加权求和。
 - **时限**：迭代加深 + `time_limit`；超时返回当前最优，绝不返回非法走法。
+- **响应**：搜索在后台线程运行，hard 思考时窗口不卡死；状态栏显示计时。
 - **难度**：
 
 | 档位 | 参数 | 开局耗时 |
 | --- | --- | --- |
-| easy | depth=1，候选 24 | 0.75 s |
-| normal | depth=2，候选 48 | 2.9 s |
-| hard | depth=2，根 160 / 内部 96 | 约 10 s（中后期 1~2 s） |
+| easy | depth=1，候选 24 | 0.6~0.8 s |
+| normal | depth=2，候选 48 | 约 1.8 s |
+| hard | depth=2，根 160 / 内部 96 | 约 5 s（中后期 1~2 s） |
 
 - **强度**：hard 双色胜 easy；hard 胜 normal（自对弈验证）。
 
@@ -131,6 +134,7 @@ python main.py --color black        # 人类执黑，AI 先手
 - [x] **M2 可玩**：两段式交互、pvp 完整一局、胜负/重开、非法提示
 - [x] **M3 AI 接入**：Minimax + Alpha-Beta、pve 完整一局、三档难度
 - [x] **AI 强度调优**：空间/压迫特征、hard 宽候选（2026-12-08）
+- [x] **体验优化**：根排序缓存、hard 5 秒、后台线程、悔棋、最后一步标记
 - [ ] **M4 打磨**：实验对比表、报告定稿、演示彩排
 
 里程碑验收标准见 `docs/plan.md`。

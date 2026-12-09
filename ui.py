@@ -16,6 +16,9 @@ pve 模式：
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pygame
 
 from board import ARROW, BLACK, BOARD_SIZE, EMPTY, WHITE, at, idx, initial_board
@@ -50,6 +53,7 @@ COLOR_STATUS = (235, 235, 235)
 COLOR_MOVE_HINT = (70, 150, 255, 95)     # 可落点：蓝
 COLOR_DST_HINT = (80, 210, 120, 110)     # 已选落点：绿
 COLOR_ARROW_HINT = (255, 140, 60, 105)   # 可射箭位：橙
+COLOR_LAST_MOVE = (60, 220, 120)         # 最后一步标记：绿
 
 RESULT_TEXT = {
     WHITE_WIN: "白方获胜",
@@ -83,6 +87,13 @@ class GameUI:
         self.result = None          # None / DRAW / WHITE_WIN / BLACK_WIN
         self.ai_thinking = False
         self.running = True
+        self.history = []           # 悔棋用：每步之前的 (board, turn, game_over, result, last_move)
+        self.last_move = None       # 最后一步 Move，绘制绿色标记
+        self.ai_thread = None       # 后台搜索线程
+        self.ai_result = None       # 后台搜索结果
+        self.ai_color = None        # 本次 AI 走棋方
+        self.ai_started = 0.0
+        self.ai_elapsed = 0.0
 
         pygame.init()
         size = BOARD_SIZE * CELL + MARGIN * 2
@@ -128,6 +139,14 @@ class GameUI:
         self.game_over = False
         self.result = None
         self.ai_thinking = False
+        self.history = []
+        self.last_move = None
+        # 丢弃仍在跑的旧搜索（其结果会因 ai_thread 不匹配而被忽略）
+        self.ai_thread = None
+        self.ai_result = None
+        self.ai_color = None
+        self.ai_started = 0.0
+        self.ai_elapsed = 0.0
 
     def _other(self, color: int) -> int:
         return BLACK if color == WHITE else WHITE
@@ -175,8 +194,13 @@ class GameUI:
         return shot_targets(moved, *dst)
 
     def _apply_move(self, move: Move, color: int) -> None:
+        # 先保存走子前的状态，供悔棋恢复
+        self.history.append(
+            (self.board[:], self.turn, self.game_over, self.result, self.last_move)
+        )
         self.board = apply_move(self.board, move, color)
         self.turn = self._other(color)
+        self.last_move = move
         self._clear_selection()
         self.message = ""
 
@@ -184,6 +208,28 @@ class GameUI:
         if self.result is not None:
             self.game_over = True
             self.message = f"{RESULT_TEXT[self.result]}，按 R 再来一局"
+
+    def undo(self) -> None:
+        """悔棋：pvp 撤一步；pve 一直撤到人类回合。"""
+        if self.ai_thinking:
+            self.message = "AI 思考中，稍后再悔棋"
+            return
+        if not self.history:
+            self.message = "没有可悔的棋"
+            return
+
+        while self.history:
+            board, turn, game_over, result, last_move = self.history.pop()
+            self.board = board
+            self.turn = turn
+            self.game_over = game_over
+            self.result = result
+            self.last_move = last_move
+            self._clear_selection()
+            # pve：如果撤完轮到 AI，再撤一步，直到回到人类回合
+            if self.mode != "pve" or self.turn == self.human_color:
+                break
+        self.message = "已悔棋"
 
     # ------------------------------------------------------------------ 点击处理
 
@@ -239,8 +285,55 @@ class GameUI:
 
     # ------------------------------------------------------------------ AI
 
+    def _start_ai_move(self) -> None:
+        """启动后台搜索；主循环继续绘制，窗口不会卡死。"""
+        if self.game_over or self.ai_thinking:
+            return
+
+        self.ai_thinking = True
+        self.ai_result = None
+        self.ai_color = self.turn
+        self.ai_started = time.perf_counter()
+        self.ai_elapsed = 0.0
+        self.message = "AI 思考中…"
+
+        board_snapshot = self.board[:]
+        color = self.turn
+        difficulty = self.difficulty
+
+        def worker() -> None:
+            try:
+                result = ai_search.search_by_difficulty(
+                    board_snapshot, color, difficulty
+                )
+            except Exception:
+                result = None
+            # 如果期间用户按 R 重开/悔棋，ai_thread 已变，丢弃旧结果
+            if self.ai_thread is threading.current_thread():
+                self.ai_result = result
+
+        self.ai_thread = threading.Thread(target=worker, daemon=True)
+        self.ai_thread.start()
+
+    def _finish_ai_move(self) -> None:
+        """后台搜索结束：应用结果或判定 AI 无棋可走。"""
+        move = self.ai_result
+        color = self.ai_color
+        self.ai_thinking = False
+        self.ai_thread = None
+        self.ai_result = None
+        self.ai_elapsed = 0.0
+
+        if move is None:
+            self.result = game_result(self.board)
+            self.game_over = self.result is not None
+            self.message = f"{RESULT_TEXT.get(self.result, 'AI 无棋可走')}，按 R 再来一局"
+            return
+
+        self._apply_move(move, color)
+
     def _ai_move(self) -> None:
-        """让 AI 走一步；搜索前先把“思考中”提示画出来。"""
+        """同步搜索一步（测试/无 GUI 场景用）；GUI 主循环用后台线程。"""
         if self.game_over or self.ai_thinking:
             return
         color = self.turn
@@ -317,6 +410,16 @@ class GameUI:
                     pygame.draw.circle(self.screen, fill, center, CELL // 2 - 8)
                     pygame.draw.circle(self.screen, COLOR_GRID, center, CELL // 2 - 8, 2)
 
+    def draw_last_move(self) -> None:
+        """用绿色边框标出最后一步的落点和箭位。"""
+        if self.last_move is None:
+            return
+        for cell in (self.last_move.dst, self.last_move.arrow):
+            x, y = self.cell_to_xy(*cell)
+            pygame.draw.rect(
+                self.screen, COLOR_LAST_MOVE, (x + 3, y + 3, CELL - 6, CELL - 6), 2
+            )
+
     def draw_selection(self) -> None:
         if self.selected is not None:
             r, c = self.selected
@@ -325,15 +428,21 @@ class GameUI:
 
     def draw_status(self) -> None:
         if self.game_over:
-            text = f"对局结束：{RESULT_TEXT.get(self.result, '')} | 按 R 再来一局"
+            text = f"对局结束：{RESULT_TEXT.get(self.result, '')} | R 再来一局 | U 悔棋"
         elif self.ai_thinking:
-            text = "AI 思考中…"
+            limit = ai_search.DIFFICULTY_SETTINGS.get(self.difficulty, {}).get("time_limit")
+            if limit:
+                text = f"AI 思考中… {self.ai_elapsed:.1f}s / {limit:.0f}s"
+            else:
+                text = f"AI 思考中… {self.ai_elapsed:.1f}s"
         else:
             side = "白方" if self.turn == WHITE else "黑方"
-            text = f"{side}走棋 | 模式 {self.mode} | 难度 {self.difficulty}"
+            text = f"{side}走棋 | {self.mode} | {self.difficulty} | U 悔棋"
             if self.message:
                 text = f"{text} | {self.message}"
 
+        if len(text) > 36:
+            text = text[:35] + "…"
         surface = self.font.render(text, True, COLOR_STATUS)
         self.screen.blit(surface, (MARGIN, MARGIN + BOARD_SIZE * CELL + 10))
 
@@ -343,6 +452,7 @@ class GameUI:
         self.draw_coords()
         self.draw_highlights()
         self.draw_pieces()
+        self.draw_last_move()
         self.draw_selection()
         self.draw_status()
 
@@ -362,13 +472,22 @@ class GameUI:
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_r:
                         self.new_game()
+                    elif event.key == pygame.K_u:
+                        self.undo()
                     elif event.key == pygame.K_ESCAPE:
                         self.cancel_selection()
 
-            # pve：轮到 AI 时同步走一步（搜索前已刷新“思考中”画面）
+            # pve：轮到 AI 时启动后台搜索；主循环继续绘制/响应事件
             if (self.mode == "pve" and not self.game_over
-                    and not self.ai_thinking and self.turn != self.human_color):
-                self._ai_move()
+                    and self.turn != self.human_color):
+                if not self.ai_thinking and self.ai_thread is None:
+                    self._start_ai_move()
+                elif self.ai_thinking:
+                    self.ai_elapsed = time.perf_counter() - self.ai_started
+                    if (self.ai_result is not None
+                            or (self.ai_thread is not None
+                                and not self.ai_thread.is_alive())):
+                        self._finish_ai_move()
 
             self._render()
             pygame.display.flip()
