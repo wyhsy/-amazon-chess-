@@ -23,9 +23,10 @@
 
 from __future__ import annotations
 
+import random
 import time
 
-from board import BLACK, BOARD_SIZE, EMPTY, WHITE, idx
+from board import ARROW, BLACK, BOARD_SIZE, CELL_COUNT, EMPTY, WHITE, idx
 from rule import Move, do_move, piece_targets, shot_targets, undo_move
 from ai_eval import evaluate
 
@@ -36,10 +37,46 @@ INF = 10**9
 #: 叶子节点的"轮到谁走"小奖励：抵消奇数深度搜索的奇偶偏差
 TEMPO = 20
 
+# ---------------------------------------------------------------------------
+# Zobrist 哈希 + 置换表
+# ---------------------------------------------------------------------------
+_rng = random.Random(20261209)
+#: 100 格 × 4 种状态（EMPTY 的随机数为 0，方便异或更新）
+_ZOBRIST = [
+    [0, _rng.getrandbits(64), _rng.getrandbits(64), _rng.getrandbits(64)]
+    for _ in range(CELL_COUNT)
+]
+
+_TT_EXACT, _TT_LOWER, _TT_UPPER = 0, 1, 2
+#: 置换表：key = (棋盘哈希, 走棋方) -> (depth, score, flag, best_move)
+#: 每次 search() 开始清空，避免跨局面污染。
+_TT: dict = {}
+_TT_MAX = 200_000
+
+
+def _board_hash(board) -> int:
+    """计算棋盘的 Zobrist 哈希（只对非空格异或）。"""
+    h = 0
+    for i, value in enumerate(board):
+        if value != EMPTY:
+            h ^= _ZOBRIST[i][value]
+    return h
+
+
+def _hash_after_move(h: int, move: Move, old: tuple, color: int) -> int:
+    """在 do_move 的返回值 old 基础上增量更新哈希。"""
+    src_i = idx(*move.src)
+    dst_i = idx(*move.dst)
+    arrow_i = idx(*move.arrow)
+    h ^= _ZOBRIST[src_i][old[0]] ^ _ZOBRIST[src_i][EMPTY]
+    h ^= _ZOBRIST[dst_i][old[1]] ^ _ZOBRIST[dst_i][color]
+    h ^= _ZOBRIST[arrow_i][old[2]] ^ _ZOBRIST[arrow_i][ARROW]
+    return h
+
 #: 难度档位 -> search 参数（ui.py 用 search_by_difficulty 即可，不必自己映射）
 DIFFICULTY_SETTINGS = {
     "easy": {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
-    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
+    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 160, "inner_limit": 96},
     # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
     # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
     "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 160, "inner_limit": 96},
@@ -123,7 +160,8 @@ def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict):
 
 def _negamax(board, color: int, depth: int, alpha: int, beta: int,
              deadline, ply: int, counter: list,
-             candidate_limit: int | None, inner_limit: int | None) -> int:
+             candidate_limit: int | None, inner_limit: int | None,
+             h: int) -> int:
     """negamax：返回当前走棋方 color 视角的分数。"""
     counter[0] += 1
     if deadline is not None and (counter[0] & 511) == 0 and time.perf_counter() >= deadline:
@@ -138,33 +176,68 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
         # 避免 depth=1/3 的叶子总是"轮到对手"导致先手/后手系统性偏差。
         return evaluate(board, color) + TEMPO
 
-    moves.sort(key=_move_order_score, reverse=True)
+    # 置换表查询
+    key = (h, color)
+    entry = _TT.get(key)
+    alpha_orig, beta_orig = alpha, beta
+    if entry is not None and entry[0] >= depth:
+        _, score, flag, _ = entry
+        if flag == _TT_EXACT:
+            return score
+        if flag == _TT_LOWER:
+            if score > alpha:
+                alpha = score
+        elif flag == _TT_UPPER:
+            if score < beta:
+                beta = score
+        if alpha >= beta:
+            return score
+
+    # 排序：优先试置换表里的 best_move，其余按中心度
+    hint = entry[3] if entry is not None else None
+    if hint is not None:
+        moves.sort(key=lambda m: (m != hint, _move_order_score(m)), reverse=True)
+    else:
+        moves.sort(key=_move_order_score, reverse=True)
     limit = inner_limit if inner_limit else candidate_limit
     if limit:
         moves = moves[:limit]
 
     best = -INF
+    best_move = None
     for move in moves:
         old = do_move(board, move, color)
+        new_h = _hash_after_move(h, move, old, color)
         try:
             score = -_negamax(
                 board, _other(color), depth - 1, -beta, -alpha,
-                deadline, ply + 1, counter, candidate_limit, inner_limit,
+                deadline, ply + 1, counter, candidate_limit, inner_limit, new_h,
             )
         finally:
             undo_move(board, move, color, old)
         if score > best:
             best = score
+            best_move = move
         if best > alpha:
             alpha = best
         if alpha >= beta:
             break
+
+    # 存入置换表（MATE 分数受 ply 影响，不缓存）
+    if abs(best) < MATE // 2 and len(_TT) < _TT_MAX:
+        if best <= alpha_orig:
+            flag = _TT_UPPER
+        elif best >= beta_orig:
+            flag = _TT_LOWER
+        else:
+            flag = _TT_EXACT
+        _TT[key] = (depth, best, flag, best_move)
     return best
 
 
 def _search_root(board, color: int, depth: int, deadline, scored: list,
                  candidate_limit: int | None, inner_limit: int | None,
-                 counter: list, state: dict):
+                 counter: list, state: dict, h: int):
     """搜索根节点，返回 (最优走法, 是否完整完成)。
 
     scored 是 search() 在迭代加深前**只排一次**的根走法列表；各层复用，
@@ -187,10 +260,11 @@ def _search_root(board, color: int, depth: int, deadline, scored: list,
             state["truncated"] = True
             break
         old = do_move(board, move, color)
+        new_h = _hash_after_move(h, move, old, color)
         try:
             score = -_negamax(
                 board, _other(color), depth - 1, -INF, -alpha,
-                deadline, 1, counter, candidate_limit, inner_limit,
+                deadline, 1, counter, candidate_limit, inner_limit, new_h,
             )
         finally:
             undo_move(board, move, color, old)
@@ -235,6 +309,8 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
     state = {"truncated": False}
     scored = _order_moves_by_eval(board, color, moves, deadline, state)
     fallback = scored[0][1] if scored else moves[0]
+    h0 = _board_hash(board)
+    _TT.clear()
 
     best = fallback
     completed_depth = 0
@@ -244,7 +320,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         try:
             candidate, finished = _search_root(
                 board, color, d, deadline, scored,
-                candidate_limit, inner_limit, counter, state,
+                candidate_limit, inner_limit, counter, state, h0,
             )
         except _Timeout:
             break
