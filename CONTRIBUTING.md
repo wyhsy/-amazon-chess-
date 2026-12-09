@@ -9,9 +9,9 @@
 
 | 模块 | 负责人 | 主要文件 | 说明 |
 | --- | --- | --- | --- |
-| 界面设计 | @guoyi1005 | `ui.py`、`assets/` | Pygame 渲染、交互、动画、提示 |
+| 界面设计 | @guoyi1005 | `ui.py` | Pygame 渲染、交互、提示 |
 | 游戏规则 | @xiong681 | `board.py`、`rule.py`、`test/test_rule.py` | 棋盘数据模型、走法生成、胜负判定（**地基模块**） |
-| AI 算法 | @wyhsy | `ai_search.py`、`test/test_search.py`、`main.py` | Minimax、Alpha-Beta 剪枝、迭代加深、置换表 |
+| AI 算法 | @wyhsy | `ai_search.py`、`test/test_search.py`、`main.py` | Minimax、Alpha-Beta 剪枝、迭代加深、时限控制 |
 | 评估策略 | @qiqiyuexi | `ai_eval.py`、`test/test_eval.py`、`docs/` | 局面估值函数、权重调优、报告与答辩材料 |
 
 > `CODEOWNERS` 里记录了每个模块的负责人（`@wyhsy`=AI 算法、`@guoyi1005`=界面、`@xiong681`=规则、`@qiqiyuexi`=评估），作用是**标明文件归属**，不是要求谁来批准。
@@ -22,6 +22,8 @@
 > | --- | --- |
 > | 组长 @wyhsy | 定接口与里程碑（见 `docs/interface.md`）、派发任务、审阅并合并所有 PR、`main` 发布、维护 `.github/` 与 CI |
 > | 队友 @guoyi1005 / @xiong681 / @qiqiyuexi | 按派发任务实现自己模块的文件 → 本地跑通 `pytest -q` → 开 feature 分支提 PR（**不需要 Approve 任何 PR，也不需要碰仓库设置**） |
+>
+> **当前状态（2026-12-08）**：M1/M2/M3 与 AI 强度调优已由组长 @wyhsy 整合到 `dev`，45 个测试全绿。队友如继续参与，按下面的流程提 PR 到 `dev` 即可；当前进度见 `docs/PROGRESS.md`，原理见 `docs/WALKTHROUGH.md`。
 >
 > **只改自己模块的文件**；需要改接口或动别人文件，先在群里说明，由组长拍板。
 
@@ -59,7 +61,7 @@ pip install -r requirements-dev.txt
 ```
 
 `git branch` 输出同时包含 `main` 和 `dev` 即配置完成。
-验证环境可用：`pytest -q`（应显示测试结果，不报 `ModuleNotFoundError`）。
+验证环境可用：`python -m pytest -q`（应显示测试结果，不报 `ModuleNotFoundError`）。
 
 ### 1.3 必须知道的仓库设置
 
@@ -112,7 +114,7 @@ git checkout -b feature/模块名
 ### 步骤 3：本地开发与自测（提交前的门槛）
 
 ```bash
-pytest -q            # 全绿再提交
+python -m pytest -q            # 全绿再提交
 python main.py       # 至少跑一遍涉及到的路径
 ```
 

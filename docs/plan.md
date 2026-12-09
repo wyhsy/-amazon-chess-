@@ -10,8 +10,8 @@
 
 | 模块 | 负责人 | 拥有的文件 | 交付物 |
 | --- | --- | --- | --- |
-| ① 界面设计 | @guoyi1005 | `ui.py`、`assets/` | 棋盘与棋子渲染、选中/落子交互、非法走法提示、胜负提示与动画、AI 思考等待状态 |
-| ② 游戏规则 | @xiong681 | `board.py`、`rule.py`、`test/test_rule.py` | 棋盘模型、走法生成、终局与计分、契约测试（**全队地基**） |
+| ① 界面设计 | @guoyi1005 | `ui.py` | 棋盘与棋子渲染、选中/落子交互、非法走法提示、胜负提示与动画、AI 思考等待状态 |
+| ② 游戏规则 | @xiong681 | `board.py`、`rule.py`、`test/test_rule.py` | 棋盘模型、走法生成、终局判定、契约测试（**全队地基**） |
 | ③ AI 算法 | @wyhsy | `ai_search.py`、`test/test_search.py`、`main.py` | Minimax + Alpha-Beta、时限控制、难度分级、性能优化 |
 | ④ 评估策略 | @qiqiyuexi | `ai_eval.py`、`test/test_eval.py`、`docs/` | 估值函数与权重调优、实验对比数据、报告与答辩材料 |
 
