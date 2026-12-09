@@ -255,7 +255,7 @@ score = -negamax(棋盘, 对方, depth-1, -beta, -alpha)
 DIFFICULTY_SETTINGS = {
     "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
     "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
-    "hard":   {"depth": 2, "time_limit": 10.0,
+    "hard":   {"depth": 2, "time_limit": 5.0,
                "candidate_limit": 160, "inner_limit": 96},
 }
 ```
@@ -263,7 +263,7 @@ DIFFICULTY_SETTINGS = {
 - `candidate_limit`：根节点最多展开多少条走法；
 - `inner_limit`：内部节点（对手回合）最多展开多少条；
 - hard 根节点保留 160 条、内部 96 条：更宽的选择面，实战比“depth=3 但内部只留 16 条”强得多；
-- hard 开局约 10 秒，中后期走法变少会自动加速到 1~2 秒。
+- hard 开局约 5 秒，中后期走法变少会自动加速到 1~2 秒；搜索在后台线程运行，窗口不卡。
 
 UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内部参数。
 
@@ -277,17 +277,17 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 | 档位 | 耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 0.75 s | depth 1 |
-| normal | 2.9 s | depth 2 / 656 节点 |
-| hard | 10 s（开局） | depth 1；中后期走法减少后可到 depth 2 |
+| easy | 0.6~0.8 s | depth 1 |
+| normal | 1.8 s | depth 2 / 656 节点 |
+| hard | 约 5 s（开局） | depth 1；中后期走法减少后可到 depth 2 |
 
 强度验证（自对弈）：
 
 - hard 执白 vs easy：白胜，78 步，评估 +133；
-- easy 执白 vs hard：黑胜，87 步，评估 −21；
-- hard vs normal：hard 胜，62 步，评估 +216。
+- easy 执白 vs hard：黑胜，81 步，评估 −35；
+- hard vs normal：此前 10 秒宽候选版 hard 胜，62 步，评估 +216。
 
-结论：加宽候选 + 空间特征后，hard 已经**双色稳定强于 easy**，并且强于 normal；代价是开局单步约 10 秒。
+结论：加宽候选 + 空间特征后，hard 已经**双色稳定强于 easy**；配合根排序缓存把开局压到约 5 秒，并放到后台线程，窗口不卡。
 
 ---
 
@@ -303,7 +303,9 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 - 同一棋子再点一次 = 取消选中；
 - 右键 / ESC = 退回上一步（先取消射箭，再取消选中）；
-- R = 重新开局。
+- U = 悔棋（pve 自动撤到人类回合）；
+- R = 重新开局；
+- 最后一步用绿色边框标出。
 
 ### 7.2 非法操作提示
 
@@ -314,12 +316,11 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 ```
 人类落子 → turn 变成 AI → 主循环检测到 AI 回合
-        → 状态栏显示“AI 思考中…” + 刷新画面
-        → search_by_difficulty(...) 同步搜索
-        → apply_move、切回人类
+        → 启动后台线程，状态栏“AI 思考中… x.xs / 5s”
+        → search_by_difficulty(...) 完成后 apply_move、切回人类
 ```
 
-M2 允许同步搜索（≤3 秒）；如果以后要完全不卡界面，可以把搜索放到线程里（M4 可选项）。
+搜索在后台线程运行，窗口不卡；如果期间按 R 重开，旧线程结果会被丢弃。
 
 ### 7.4 依赖约束
 
@@ -337,7 +338,7 @@ M2 允许同步搜索（≤3 秒）；如果以后要完全不卡界面，可以
 | `test/test_rule.py` | 19 | 规则、走法、终局、边界、随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、位置表、自定义权重 |
 | `test/test_search.py` | 8 | 合法走法、None、不改棋盘、超时、候选裁剪、难度 |
-| `test/test_ui.py` | 8 | 无头点击状态机、非法提示、取消、重开、pve AI |
+| `test/test_ui.py` | 10 | 无头点击状态机、非法提示、取消、重开、pve AI、悔棋 |
 | `test/test_smoke.py` | 2 | 环境自检 |
 
 ### 8.2 无头 UI 测试
@@ -349,7 +350,7 @@ M2 允许同步搜索（≤3 秒）；如果以后要完全不卡界面，可以
 ### 8.3 验收命令
 
 ```powershell
-python -m pytest -q                 # 45 passed
+python -m pytest -q                 # 47 passed
 python tools/random_game.py 200     # 控制台随机对局
 python main.py --mode pvp           # 手动完整一局
 python main.py --difficulty hard    # 人机困难档
@@ -362,7 +363,7 @@ python main.py --difficulty hard    # 人机困难档
 ### 9.1 演示前检查
 
 1. 进入仓库目录，激活 `.venv`；
-2. `python -m pytest -q` 确认 45 passed（可提前跑好，避免现场等）；
+2. `python -m pytest -q` 确认 47 passed（可提前跑好，避免现场等）；
 3. 准备备用录屏：pvp 一局 + pve 一局。
 
 ### 9.2 演示步骤
@@ -375,7 +376,7 @@ python main.py --difficulty hard    # 人机困难档
    - 按 R 重开。
 2. **人机对战**：`python main.py --difficulty hard`
    - 人类走一步；
-   - 状态栏出现“AI 思考中…”，约 1~2 秒后 AI 落子；
+   - 状态栏出现“AI 思考中… x.xs / 5s”，开局约 5 秒后 AI 落子；
    - 展示 AI 也会射箭形成障碍。
 3. **规则兜底**：`python tools/random_game.py 200`
    - 不依赖界面，证明规则引擎能独立跑完一局。
@@ -403,7 +404,7 @@ A：课程题目册只规定“行棋方法与皇后相同”，没有骑士走�
 A：开局分支因子约 2176，纯 Python 全宽 depth=2 约 400 万叶节点，3 秒跑不完。我们用“迭代加深 + 走法排序 + 候选裁剪”在时限内做到 depth=2；深度不是唯一指标，估值和排序同样重要。
 
 **Q4：Alpha-Beta 真的有效吗？**
-A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 656 个节点、约 3 秒完成；hard 档根候选 160、内部 96，开局约 10 秒，换取明显更强的实战表现。
+A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 656 个节点、约 1.8 秒完成；hard 档根候选 160、内部 96，开局约 5 秒，换取明显更强的实战表现。
 
 **Q5：估值权重怎么定的？**
 A：先用手工先验，再用双色自对弈调整。当前权重：机动性 2.5、领地 0.5、位置 0.5、压迫 3.0、空间 2.0。`Evaluator` 支持自定义权重，方便做对比实验。
@@ -421,7 +422,7 @@ A：依赖方向约束。UI 只关心“给我一条走法”，估值属于 AI 
 A：`has_any_move` 检查当前方是否还有棋子能移动；不能移动判负，双方都不能移动判和棋。`territory` 只用于估值，不判胜负。
 
 **Q10：如果要做更强 AI，下一步做什么？**
-A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历史启发）、把搜索放线程避免卡界面、继续调评估特征和权重。
+A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历史启发）、继续调评估特征和权重；线程化已经在 UI 里实现。
 
 ---
 
@@ -433,7 +434,7 @@ A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历
 | 界面设计 | @guoyi1005 | 三段式交互、高亮、非法提示、pve 流程 |
 | AI 算法 | @wyhsy | Minimax、Alpha-Beta、迭代加深、时限、性能数据 |
 | 评估策略 | @qiqiyuexi | 五个特征（机动性/领地/位置/压迫/空间）、权重调优 |
-| 测试与总结 | 组长 @wyhsy | 45 个测试、验收数据、问题与改进 |
+| 测试与总结 | 组长 @wyhsy | 47 个测试、验收数据、问题与改进 |
 
 > 路演建议：每人讲自己负责的模块 2~3 分钟，组长串场并做现场演示；提前准备一局 pvp 和一局 pve 的录屏，防止现场环境问题。
 
