@@ -121,10 +121,10 @@ python main.py --color black        # 人类执黑，AI 先手
 | 档位 | 参数 | 开局耗时 |
 | --- | --- | --- |
 | easy | depth=1，候选 24 | 0.6~0.8 s |
-| normal | depth=2，候选 48 | 约 1.8 s |
+| normal | depth=2，根 160 / 内部 96 | 约 3 s（中后期 1~2 s） |
 | hard | depth=2，根 160 / 内部 96 | 约 5 s（中后期 1~2 s） |
 
-- **强度**：hard 双色胜 easy；hard 胜 normal（自对弈验证）。
+- **强度**：normal / hard 均双色胜 easy；hard 思考时间更长、强度更高。
 
 ## 开发进度
 

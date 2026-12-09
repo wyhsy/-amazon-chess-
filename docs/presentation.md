@@ -254,7 +254,8 @@ score = -negamax(棋盘, 对方, depth-1, -beta, -alpha)
 ```python
 DIFFICULTY_SETTINGS = {
     "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
-    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
+    "normal": {"depth": 2, "time_limit": 3.0,
+               "candidate_limit": 160, "inner_limit": 96},
     "hard":   {"depth": 2, "time_limit": 5.0,
                "candidate_limit": 160, "inner_limit": 96},
 }
@@ -278,14 +279,15 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 | 档位 | 耗时 | 完成深度 |
 | --- | --- | --- |
 | easy | 0.6~0.8 s | depth 1 |
-| normal | 1.8 s | depth 2 / 656 节点 |
+| normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
 | hard | 约 5 s（开局） | depth 1；中后期走法减少后可到 depth 2 |
 
 强度验证（自对弈）：
 
 - hard 执白 vs easy：白胜，78 步，评估 +133；
 - easy 执白 vs hard：黑胜，81 步，评估 −35；
-- hard vs normal：此前 10 秒宽候选版 hard 胜，62 步，评估 +216。
+- normal 执白 vs easy：白胜，78 步，评估 +133；
+- easy 执白 vs normal：黑胜，63 步，评估 −212。
 
 结论：加宽候选 + 空间特征后，hard 已经**双色稳定强于 easy**；配合根排序缓存把开局压到约 5 秒，并放到后台线程，窗口不卡。
 
@@ -404,7 +406,7 @@ A：课程题目册只规定“行棋方法与皇后相同”，没有骑士走�
 A：开局分支因子约 2176，纯 Python 全宽 depth=2 约 400 万叶节点，3 秒跑不完。我们用“迭代加深 + 走法排序 + 候选裁剪”在时限内做到 depth=2；深度不是唯一指标，估值和排序同样重要。
 
 **Q4：Alpha-Beta 真的有效吗？**
-A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 656 个节点、约 1.8 秒完成；hard 档根候选 160、内部 96，开局约 5 秒，换取明显更强的实战表现。
+A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档约 3 秒完成；hard 档根候选 160、内部 96，开局约 5 秒，换取明显更强的实战表现。
 
 **Q5：估值权重怎么定的？**
 A：先用手工先验，再用双色自对弈调整。当前权重：机动性 2.5、领地 0.5、位置 0.5、压迫 3.0、空间 2.0。`Evaluator` 支持自定义权重，方便做对比实验。

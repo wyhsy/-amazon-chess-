@@ -300,7 +300,7 @@ score = 2.5 * (white_mobility - black_mobility)
 
 ```python
 easy:   depth=1, time_limit=1.0,  candidate_limit=24
-normal: depth=2, time_limit=3.0,  candidate_limit=48
+normal: depth=2, time_limit=3.0,  candidate_limit=160, inner_limit=96
 hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 ```
 
@@ -309,18 +309,19 @@ hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 | 档位 | 开局耗时 | 完成深度 |
 | --- | --- | --- |
 | easy | 0.6~0.8 s | depth 1 |
-| normal | 1.8 s | depth 2 |
+| normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
 | hard | 约 5 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
 
 强度验证（自对弈）：
 
 - hard 执白 vs easy：白胜，78 步，评估 +133；
 - easy 执白 vs hard：黑胜，81 步，评估 −35；
-- hard vs normal：此前 10 秒宽候选版 hard 胜，62 步，评估 +216。
+- normal 执白 vs easy：白胜，78 步，评估 +133；
+- easy 执白 vs normal：黑胜，63 步，评估 −212。
 
 > 关键踩坑：曾尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1。**候选宽度比盲目加深更重要。**
 
-> 体验优化：根节点排序只做一次（iteration 各层复用），normal 2.4s→1.8s、hard 10s→5s；搜索放到后台线程，hard 思考时窗口不卡，状态栏显示计时。
+> 体验优化：根节点排序只做一次（iteration 各层复用）；normal 加宽到 160/96（约 3 秒）、hard 压到 5 秒；搜索放到后台线程，窗口不卡，状态栏显示计时。置换表（Zobrist）已接入，供更深搜索使用。
 
 ---
 
