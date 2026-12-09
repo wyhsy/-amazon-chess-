@@ -42,7 +42,7 @@ DIFFICULTY_SETTINGS = {
     "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
     # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
     # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
-    "hard": {"depth": 2, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
+    "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 160, "inner_limit": 96},
 }
 
 #: 最近一次 search 的统计（调试 / 性能基线用，不属于接口契约）
@@ -162,23 +162,17 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
     return best
 
 
-def _search_root(board, color: int, depth: int, deadline,
+def _search_root(board, color: int, depth: int, deadline, scored: list,
                  candidate_limit: int | None, inner_limit: int | None,
-                 counter: list):
+                 counter: list, state: dict):
     """搜索根节点，返回 (最优走法, 是否完整完成)。
 
-    超时导致排序/根循环提前结束时，第二个返回值为 False；search 只把完整
-    完成的层记为已完成深度，避免 last_stats 把"部分搜索"误报成完整搜索。
+    scored 是 search() 在迭代加深前**只排一次**的根走法列表；各层复用，
+    避免每层重复对 2000+ 条走法做静态估值。
+    超时导致排序/根循环提前结束时，第二个返回值为 False。
     """
-    moves = list(_iter_moves(board, color))
-    if not moves:
-        return None, True
-
-    state = {"truncated": False}
-    scored = _order_moves_by_eval(board, color, moves, deadline, state)
     if not scored:
-        # 时间已经用完：退回任意一条合法走法（绝不返回 None / 非法走法）
-        return moves[0], False
+        return None, False
 
     if depth <= 1:
         return scored[0][1], not state["truncated"]
@@ -225,12 +219,9 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
     started = time.perf_counter()
     deadline = None if time_limit is None else started + max(0.0, float(time_limit))
 
-    # 先拿一条合法走法做保底（也顺便判断是否无路可走）
-    fallback = None
-    for move in _iter_moves(board, color):
-        fallback = move
-        break
-    if fallback is None:
+    # 先拿到全部合法走法；根节点只排序一次，迭代加深各层复用
+    moves = list(_iter_moves(board, color))
+    if not moves:
         last_stats.clear()
         last_stats.update({
             "depth": 0,
@@ -241,6 +232,10 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         })
         return None
 
+    state = {"truncated": False}
+    scored = _order_moves_by_eval(board, color, moves, deadline, state)
+    fallback = scored[0][1] if scored else moves[0]
+
     best = fallback
     completed_depth = 0
     counter = [0]
@@ -248,7 +243,8 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
     for d in range(1, max(1, int(depth)) + 1):
         try:
             candidate, finished = _search_root(
-                board, color, d, deadline, candidate_limit, inner_limit, counter
+                board, color, d, deadline, scored,
+                candidate_limit, inner_limit, counter, state,
             )
         except _Timeout:
             break

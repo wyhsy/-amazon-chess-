@@ -7,18 +7,20 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| `dev` | `2be8a13`，已包含 M1/M2/M3 + AI 强度调优（PR #18） |
-| `main` | `ac80b5c`，是 M2/M3 的较早版本，**尚未同步最新 AI 强度** |
-| 测试 | **45 passed**（规则 19 + 评估 8 + 搜索 8 + UI 8 + 冒烟 2） |
+| `dev` | `1f71a99`，已包含 M1/M2/M3 + AI 强度调优 + 文档清理 |
+| `main` | `e147f9d`，已通过 release PR #21 同步到 dev 内容 |
+| 测试 | **47 passed**（规则 19 + 评估 8 + 搜索 8 + UI 10 + 冒烟 2） |
 | 运行 | `python main.py`（pve，默认 normal）、`python main.py --mode pvp` |
-| AI | easy 0.75s / normal 2.9s / hard 开局约 10s（中后期 1~2s） |
+| AI | easy 0.6~0.8s / normal 约 1.8s / hard 约 5s（中后期 1~2s） |
+| 体验 | 后台线程搜索（窗口不卡）、思考计时、悔棋（U）、最后一步标记 |
 
 ## 2. 已完成
 
 - **M1 规则**：10×10 一维棋盘、8 方向走法、射箭、终局、do/undo、边界测试。
 - **M2 界面**：三段式点击（棋子→落点→箭位）、蓝色/橙色高亮、非法提示、右键/ESC 取消、R 重开、胜负/和棋提示。
 - **M3 AI**：Minimax + Alpha-Beta + 迭代加深 + 时限 + 候选裁剪；三档难度；pve 可完整对局。
-- **强度调优**：新增 `space`（空间连通性）和 `pressure`（压迫）特征；hard 根候选 160、内部 96；hard 双色胜 easy、胜 normal。
+- **强度调优**：`space`（空间连通性）和 `pressure`（压迫）特征；hard 根候选 160、内部 96；hard 双色胜 easy、胜 normal。
+- **体验优化**：根节点排序缓存（normal 2.4s→1.8s，hard 10s→5s）、后台线程、思考计时、悔棋、最后一步标记。
 - **工程**：CI 四组检查（ubuntu/windows × 3.9/3.11）、无头 UI 测试、性能记录。
 
 ## 3. 未完成（M4）
@@ -34,11 +36,11 @@ cd "C:\Users\ASUS\Desktop\肆如破竹\repo"
 .\.venv\Scripts\Activate.ps1        # 或直接用 .\.venv\Scripts\python.exe
 python main.py                      # 人机，normal，人类执白
 python main.py --mode pvp           # 人人
-python main.py --difficulty hard    # 困难（开局约 10 秒/步）
-python -m pytest -q                 # 45 passed
+python main.py --difficulty hard    # 困难（约 5 秒/步）
+python -m pytest -q                 # 47 passed
 ```
 
-操作：左键选棋子 → 落点 → 箭位；右键/ESC 取消；R 重开。
+操作：左键选棋子 → 落点 → 箭位；右键/ESC 取消；U 悔棋；R 重开。
 
 ## 5. 文件归属
 
@@ -61,17 +63,17 @@ python -m pytest -q                 # 45 passed
 ## 7. 注意事项
 
 1. **用 `.venv` 的 Python**，否则会报 `No module named 'pygame'`。
-2. `board.py` 历史上是 CRLF，`git status` 可能显示 `M`；内容未变，不影响运行。提交时不要 `git add .` 把它带进去。
-3. hard 档开局单步约 10 秒，现场演示如果不想等，用 `--difficulty normal`。
-4. 远程只保留 `dev`/`main`；`chore/*`、`feature/*` 旧分支已合并/清理（见 GitHub）。
+2. `board.py` 行尾已统一为 LF，`git status` 应该干净。
+3. hard 档开局约 5 秒；搜索在后台线程运行，窗口不会卡死，状态栏会显示计时。
+4. 远程只保留 `dev`/`main`；旧分支已清理。
 
 ## 8. 下一步怎么接
 
 | 事项 | 建议 |
 | --- | --- |
 | 规则/测试 | 如需继续加强，补终局/边界用例到 `test/test_rule.py` |
-| 界面 | 可加悔棋、动画、AI 思考进度条；搜索放线程可消除卡顿 |
-| AI | 置换表、根排序缓存、杀手走法；目标把 hard 降到 5 秒 |
+| 界面 | 可加动画、音效、AI 思考进度条；当前已有悔棋/最后一步 |
+| AI | 置换表、杀手走法、评估权重实验；目标在 5 秒内再提升一档 |
 | 评估 | 做权重对比实验，填 M4 的数据表 |
 | 报告 | 以 `docs/presentation.md` 为骨架，补实验数据与截图 |
 
