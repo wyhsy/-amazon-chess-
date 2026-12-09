@@ -9,7 +9,7 @@
     python main.py --mode pve --difficulty hard
     python main.py --color black            # 执黑（白方先手）
 
-TODO(@wyhsy)：界面交互完成前，如果想快速验证规则/搜索，可以先跑控制台版：
+如果需要不依赖界面快速验证规则/搜索：
     python tools/random_game.py 200
 """
 

@@ -59,7 +59,7 @@
 
 - `board.py`：`EMPTY/BLACK/WHITE/ARROW`、`idx/rc/at`、`initial_board/empty_board`、`to_text`。
 - `rule.py`：`piece_targets`、`shot_targets`、`legal_moves`、`is_legal`、`apply_move`、`do_move/undo_move`、`has_any_move`、`game_result`、`territory`。
-- `ai_eval.py`：`POSITION_TABLE`、`DEFAULT_WEIGHTS`、`evaluate`、`Evaluator`。
+- `ai_eval.py`：`POSITION_TABLE`、`DEFAULT_WEIGHTS`、`_space_pair`、`evaluate`、`Evaluator`。
 - `ai_search.py`：`search`、`search_by_difficulty`、`DIFFICULTY_SETTINGS`、`last_stats`。
 - `ui.py`：`GameUI`（渲染、点击状态机、AI 回合）。
 - `main.py`：`--mode pvp|pve`、`--difficulty easy|normal|hard`、`--color white|black`。
@@ -174,13 +174,15 @@ evaluate(board, color) -> int   # 正数对 color 有利，负数不利
 
 实现技巧：永远以**白方视角**算一次分，再按 `color` 取正负，零和天然成立。
 
-### 5.2 三个特征
+### 5.2 五个特征
 
 | 特征 | 含义 | 权重 |
 | --- | --- | --- |
-| `mobility` | 双方所有棋子可走格数之差 | 1.0 |
+| `mobility` | 双方所有棋子可走格数之差 | 2.5 |
 | `territory` | 双方棋子 8 邻域空格数之差 | 0.5 |
-| `position` | 100 格位置权值表：中心 +8、边约 0、角 -8 | 1.0 |
+| `position` | 100 格位置权值表：中心 +8、边约 0、角 -8 | 0.5 |
+| `pressure` | 可走格数低于 20 时的压迫分（鼓励围死对手） | 3.0 |
+| `space` | 棋子所在空区域的连通块大小（长期活动空间） | 2.0 |
 
 位置表：
 
@@ -197,8 +199,9 @@ POSITION_TABLE = tuple(
 ### 5.3 为什么这样设计
 
 - 机动性是最直接的优势：可走格数越多，后续选择越多；
-- 领地反映“周围空间”；
-- 位置表是手工先验，弥补搜索深度不足；
+- `pressure` 让 AI 在空间开始紧张时就警觉，而不是等到快被围死；
+- `space` 用一次 BFS 把空格分成连通块，能区分“棋子被箭头分割到小角落”和“棋子身处大片空区域”，比一步 mobility 更有长期性；
+- 位置表是手工先验，权重不宜太高（后期中心会被箭头占据）；
 - 权重可以调，`Evaluator({"mobility": 2.0})` 支持实验对比。
 
 ---
@@ -251,10 +254,16 @@ score = -negamax(棋盘, 对方, depth-1, -beta, -alpha)
 ```python
 DIFFICULTY_SETTINGS = {
     "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
-    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 32},
-    "hard":   {"depth": 2, "time_limit": 5.0, "candidate_limit": 64},
+    "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
+    "hard":   {"depth": 2, "time_limit": 10.0,
+               "candidate_limit": 160, "inner_limit": 96},
 }
 ```
+
+- `candidate_limit`：根节点最多展开多少条走法；
+- `inner_limit`：内部节点（对手回合）最多展开多少条；
+- hard 根节点保留 160 条、内部 96 条：更宽的选择面，实战比“depth=3 但内部只留 16 条”强得多；
+- hard 开局约 10 秒，中后期走法变少会自动加速到 1~2 秒。
 
 UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内部参数。
 
@@ -268,10 +277,17 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 | 档位 | 耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 0.24 s | depth 1 |
-| normal | 1.03 s | depth 2 / 353 节点 |
-| hard | 1.84 s | depth 2 / 881 节点 |
-| 全宽 depth=2（不裁剪） | 3.34 s | 超时退化到 depth 1 |
+| easy | 0.75 s | depth 1 |
+| normal | 2.9 s | depth 2 / 656 节点 |
+| hard | 10 s（开局） | depth 1；中后期走法减少后可到 depth 2 |
+
+强度验证（自对弈）：
+
+- hard 执白 vs easy：白胜，78 步，评估 +133；
+- easy 执白 vs hard：黑胜，87 步，评估 −21；
+- hard vs normal：hard 胜，62 步，评估 +216。
+
+结论：加宽候选 + 空间特征后，hard 已经**双色稳定强于 easy**，并且强于 normal；代价是开局单步约 10 秒。
 
 ---
 
@@ -387,10 +403,10 @@ A：课程题目册只规定“行棋方法与皇后相同”，没有骑士走�
 A：开局分支因子约 2176，纯 Python 全宽 depth=2 约 400 万叶节点，3 秒跑不完。我们用“迭代加深 + 走法排序 + 候选裁剪”在时限内做到 depth=2；深度不是唯一指标，估值和排序同样重要。
 
 **Q4：Alpha-Beta 真的有效吗？**
-A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 353 个节点、1 秒完成，全宽则 3.3 秒都跑不完。
+A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 656 个节点、约 3 秒完成；hard 档根候选 160、内部 96，开局约 10 秒，换取明显更强的实战表现。
 
 **Q5：估值权重怎么定的？**
-A：先用手工先验（机动性 1.0、领地 0.5、位置 1.0），再用对局观察调整。`Evaluator` 支持自定义权重，方便做对比实验。
+A：先用手工先验，再用双色自对弈调整。当前权重：机动性 2.5、领地 0.5、位置 0.5、压迫 3.0、空间 2.0。`Evaluator` 支持自定义权重，方便做对比实验。
 
 **Q6：怎么保证 AI 不走出非法走法？**
 A：AI 的走法全部由 `piece_targets + shot_targets` 生成，和规则引擎共用同一套逻辑；测试里还断言 `search` 返回的走法通过 `is_legal`。
@@ -405,7 +421,7 @@ A：依赖方向约束。UI 只关心“给我一条走法”，估值属于 AI 
 A：`has_any_move` 检查当前方是否还有棋子能移动；不能移动判负，双方都不能移动判和棋。`territory` 只用于估值，不判胜负。
 
 **Q10：如果要做更强 AI，下一步做什么？**
-A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历史启发）、把搜索放线程避免卡界面、增加估值特征（连通性/空间分割）。
+A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历史启发）、把搜索放线程避免卡界面、继续调评估特征和权重。
 
 ---
 
@@ -416,7 +432,7 @@ A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历
 | 游戏规则 | @xiong681 | 棋盘表示、走法生成、终局判定、边界测试 |
 | 界面设计 | @guoyi1005 | 三段式交互、高亮、非法提示、pve 流程 |
 | AI 算法 | @wyhsy | Minimax、Alpha-Beta、迭代加深、时限、性能数据 |
-| 评估策略 | @qiqiyuexi | 三个特征、位置权值表、权重调优 |
+| 评估策略 | @qiqiyuexi | 五个特征（机动性/领地/位置/压迫/空间）、权重调优 |
 | 测试与总结 | 组长 @wyhsy | 45 个测试、验收数据、问题与改进 |
 
 > 路演建议：每人讲自己负责的模块 2~3 分钟，组长串场并做现场演示；提前准备一局 pvp 和一局 pve 的录屏，防止现场环境问题。
@@ -429,7 +445,7 @@ A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历
 | --- | --- |
 | `board.py` | `initial_board`、`idx` |
 | `rule.py` | `piece_targets`、`legal_moves`、`do_move/undo_move`、`has_any_move` |
-| `ai_eval.py` | `POSITION_TABLE`、`evaluate` |
+| `ai_eval.py` | `POSITION_TABLE`、`_space_pair`、`evaluate` |
 | `ai_search.py` | `_negamax`、`_search_root`、`search`、`DIFFICULTY_SETTINGS` |
 | `ui.py` | `click_cell`、`_apply_move`、`_ai_move`、`run` |
 | `test/` | `test_rule.py`、`test_search.py`、`test_ui.py` |
