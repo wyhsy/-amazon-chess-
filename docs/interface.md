@@ -137,8 +137,21 @@ def search(
     color: int,
     depth: int = 2,
     time_limit: float | None = 3.0,
+    candidate_limit: int | None = 32,
+    inner_limit: int | None = None,
 ) -> Move | None:
-    """返回该方最佳走法；无棋可走返回 None。超时返回当前已知最优。"""
+    """返回该方最佳走法；无棋可走返回 None。超时返回当前已知最优。
+
+    candidate_limit: 根节点最多展开的候选走法数
+    inner_limit:     内部节点最多展开的候选走法数（None 表示沿用 candidate_limit）
+    """
+
+DIFFICULTY_SETTINGS: dict[str, dict]   # easy / normal / hard -> search 参数
+
+def search_by_difficulty(
+    board: Board, color: int, difficulty: str = "normal"
+) -> Move | None:
+    """按难度档位调用 search；ui.py 直接使用这个函数。"""
 
 # ui.py
 class GameUI:

@@ -59,7 +59,7 @@
 
 - `board.py`：`EMPTY/BLACK/WHITE/ARROW`、`idx/rc/at`、`initial_board/empty_board`、`to_text`。
 - `rule.py`：`piece_targets`、`shot_targets`、`legal_moves`、`is_legal`、`apply_move`、`do_move/undo_move`、`has_any_move`、`game_result`、`territory`。
-- `ai_eval.py`：`POSITION_TABLE`、`DEFAULT_WEIGHTS`、`evaluate`、`Evaluator`。
+- `ai_eval.py`：`POSITION_TABLE`、`DEFAULT_WEIGHTS`、`_space_pair`、`evaluate`、`Evaluator`。
 - `ai_search.py`：`search`、`search_by_difficulty`、`DIFFICULTY_SETTINGS`、`last_stats`。
 - `ui.py`：`GameUI`（渲染、点击状态机、AI 回合）。
 - `main.py`：`--mode pvp|pve`、`--difficulty easy|normal|hard`、`--color white|black`。
@@ -406,7 +406,7 @@ A：开局分支因子约 2176，纯 Python 全宽 depth=2 约 400 万叶节点�
 A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档 656 个节点、约 3 秒完成；hard 档根候选 160、内部 96，开局约 10 秒，换取明显更强的实战表现。
 
 **Q5：估值权重怎么定的？**
-A：先用手工先验（机动性 1.0、领地 0.5、位置 1.0），再用对局观察调整。`Evaluator` 支持自定义权重，方便做对比实验。
+A：先用手工先验，再用双色自对弈调整。当前权重：机动性 2.5、领地 0.5、位置 0.5、压迫 3.0、空间 2.0。`Evaluator` 支持自定义权重，方便做对比实验。
 
 **Q6：怎么保证 AI 不走出非法走法？**
 A：AI 的走法全部由 `piece_targets + shot_targets` 生成，和规则引擎共用同一套逻辑；测试里还断言 `search` 返回的走法通过 `is_legal`。
@@ -432,7 +432,7 @@ A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历
 | 游戏规则 | @xiong681 | 棋盘表示、走法生成、终局判定、边界测试 |
 | 界面设计 | @guoyi1005 | 三段式交互、高亮、非法提示、pve 流程 |
 | AI 算法 | @wyhsy | Minimax、Alpha-Beta、迭代加深、时限、性能数据 |
-| 评估策略 | @qiqiyuexi | 三个特征、位置权值表、权重调优 |
+| 评估策略 | @qiqiyuexi | 五个特征（机动性/领地/位置/压迫/空间）、权重调优 |
 | 测试与总结 | 组长 @wyhsy | 45 个测试、验收数据、问题与改进 |
 
 > 路演建议：每人讲自己负责的模块 2~3 分钟，组长串场并做现场演示；提前准备一局 pvp 和一局 pve 的录屏，防止现场环境问题。
@@ -445,7 +445,7 @@ A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历
 | --- | --- |
 | `board.py` | `initial_board`、`idx` |
 | `rule.py` | `piece_targets`、`legal_moves`、`do_move/undo_move`、`has_any_move` |
-| `ai_eval.py` | `POSITION_TABLE`、`evaluate` |
+| `ai_eval.py` | `POSITION_TABLE`、`_space_pair`、`evaluate` |
 | `ai_search.py` | `_negamax`、`_search_root`、`search`、`DIFFICULTY_SETTINGS` |
 | `ui.py` | `click_cell`、`_apply_move`、`_ai_move`、`run` |
 | `test/` | `test_rule.py`、`test_search.py`、`test_ui.py` |
