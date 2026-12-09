@@ -5,7 +5,7 @@
 #
 # 当前状态：已填入 4 位队员的真实 GitHub 用户名（2026-09-13）：
 #   @wyhsy      = 组长 / AI 算法（ai_search.py、main.py）
-#   @guoyi1005  = 界面设计（ui.py、assets/）
+#   @guoyi1005  = 界面设计（ui.py）
 #   @xiong681   = 游戏规则（board.py、rule.py，地基模块）
 #   @qiqiyuexi  = 评估策略（ai_eval.py、docs/ 与报告）
 #
@@ -25,7 +25,6 @@
 
 # ---- ① 界面设计 ----
 /ui.py                  @guoyi1005
-/assets/                @guoyi1005
 
 # ---- ③ AI 算法 ----
 /ai_search.py           @wyhsy
