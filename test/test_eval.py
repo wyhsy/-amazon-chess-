@@ -5,10 +5,8 @@
     2. 纯函数：evaluate 不修改传入的棋盘
     3. Evaluator 自定义权重后仍然满足零和
 
-TODO(@qiqiyuexi)：往这个文件里补充你自己特征的用例，例如
-    - 位置权值表：中心格子的分应高于角落
-    - 我方棋子越多、可走格数越多，分数应越高
-    - 同一局面下 WHITE 与 BLACK 的分数严格相反
+已覆盖：零和一致性、纯函数、空棋盘、位置权值表、中心/角落、自定义权重。
+如需继续增强，可以补充更多特征（空间、压迫）的专项用例。
 """
 
 from __future__ import annotations
@@ -66,7 +64,7 @@ def test_position_table_center_scores_higher_than_corner():
 
 def test_position_feature_prefers_center():
     """隔离位置特征：中心棋子应比角落棋子得分高。"""
-    weights = {"mobility": 0.0, "territory": 0.0, "position": 1.0}
+    weights = {"mobility": 0.0, "territory": 0.0, "position": 1.0, "pressure": 0.0}
     evaluator = Evaluator(weights)
 
     center = empty_board()
