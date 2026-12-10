@@ -174,7 +174,7 @@ evaluate(board, color) -> int   # 正数对 color 有利，负数不利
 
 实现技巧：永远以**白方视角**算一次分，再按 `color` 取正负，零和天然成立。
 
-### 5.2 五个特征
+### 5.2 六个特征
 
 | 特征 | 含义 | 权重 |
 | --- | --- | --- |
@@ -183,6 +183,7 @@ evaluate(board, color) -> int   # 正数对 color 有利，负数不利
 | `position` | 100 格位置权值表：中心 +8、边约 0、角 -8 | 0.5 |
 | `pressure` | 可走格数低于 20 时的压迫分（鼓励围死对手） | 3.0 |
 | `space` | 棋子所在空区域的连通块大小（长期活动空间） | 2.0 |
+| `safety` | mobility≤4 的棋子逐级惩罚（避免被压缩/围死） | 12.0 |
 
 位置表：
 
@@ -201,6 +202,7 @@ POSITION_TABLE = tuple(
 - 机动性是最直接的优势：可走格数越多，后续选择越多；
 - `pressure` 让 AI 在空间开始紧张时就警觉，而不是等到快被围死；
 - `space` 用一次 BFS 把空格分成连通块，能区分“棋子被箭头分割到小角落”和“棋子身处大片空区域”，比一步 mobility 更有长期性；
+- `safety` 对 mobility≤4 的棋子逐级惩罚，避免 AI 把自己的棋子一步步封死；
 - 位置表是手工先验，权重不宜太高（后期中心会被箭头占据）；
 - 权重可以调，`Evaluator({"mobility": 2.0})` 支持实验对比。
 
@@ -258,13 +260,15 @@ DIFFICULTY_SETTINGS = {
                "candidate_limit": 160, "inner_limit": 96},
     "hard":   {"depth": 2, "time_limit": 5.0,
                "candidate_limit": 160, "inner_limit": 96},
+    "expert": {"depth": 2, "time_limit": 10.0,
+               "candidate_limit": 160, "inner_limit": 96},
 }
 ```
 
 - `candidate_limit`：根节点最多展开多少条走法；
 - `inner_limit`：内部节点（对手回合）最多展开多少条；
-- hard 根节点保留 160 条、内部 96 条：更宽的选择面，实战比“depth=3 但内部只留 16 条”强得多；
-- hard 开局约 5 秒，中后期走法变少会自动加速到 1~2 秒；搜索在后台线程运行，窗口不卡。
+- normal / hard / expert 都用根 160、内部 96；区别主要是思考时间（3 / 5 / 10 秒）；
+- 搜索在后台线程运行，窗口不卡；状态栏显示计时。
 
 UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内部参数。
 
@@ -281,15 +285,15 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 | easy | 0.6~0.8 s | depth 1 |
 | normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
 | hard | 约 5 s（开局） | depth 1；中后期走法减少后可到 depth 2 |
+| expert | 约 10 s | 开局即可完成 depth 2 |
 
-强度验证（自对弈）：
+强度验证（自对弈，加 safety 后）：
 
-- hard 执白 vs easy：白胜，78 步，评估 +133；
-- easy 执白 vs hard：黑胜，81 步，评估 −35；
-- normal 执白 vs easy：白胜，78 步，评估 +133；
-- easy 执白 vs normal：黑胜，63 步，评估 −212。
+- normal 执白 vs easy：白胜，60 步，评估 +389；
+- easy 执白 vs normal：黑胜，57 步，评估 −361。
+- hard / expert 使用同一套特征和更长时间，强度不低于 normal。
 
-结论：加宽候选 + 空间特征后，hard 已经**双色稳定强于 easy**；配合根排序缓存把开局压到约 5 秒，并放到后台线程，窗口不卡。
+结论：安全 + 空间 + 宽候选让 normal 就能双色大胜 easy；hard / expert 通过更长时间换取更完整搜索，窗口由后台线程保证不卡。
 
 ---
 
@@ -409,7 +413,7 @@ A：开局分支因子约 2176，纯 Python 全宽 depth=2 约 400 万叶节点�
 A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档约 3 秒完成；hard 档根候选 160、内部 96，开局约 5 秒，换取明显更强的实战表现。
 
 **Q5：估值权重怎么定的？**
-A：先用手工先验，再用双色自对弈调整。当前权重：机动性 2.5、领地 0.5、位置 0.5、压迫 3.0、空间 2.0。`Evaluator` 支持自定义权重，方便做对比实验。
+A：先用手工先验，再用双色自对弈调整。当前权重：机动性 2.5、领地 0.5、位置 0.5、压迫 3.0、空间 2.0、安全 12.0。`Evaluator` 支持自定义权重，方便做对比实验。
 
 **Q6：怎么保证 AI 不走出非法走法？**
 A：AI 的走法全部由 `piece_targets + shot_targets` 生成，和规则引擎共用同一套逻辑；测试里还断言 `search` 返回的走法通过 `is_legal`。

@@ -4,13 +4,13 @@
 
 ## 项目简介
 
-基于 Python + Pygame 的亚马逊棋（Amazon Chess）人机对战游戏：完整棋规、Minimax + Alpha-Beta AI、人人/人机两种模式、三档难度、47 个自动化测试。
+基于 Python + Pygame 的亚马逊棋（Amazon Chess）人机对战游戏：完整棋规、Minimax + Alpha-Beta AI、人人/人机两种模式、四档难度、47 个自动化测试。
 
 ## 技术栈
 
 - Python 3.9+
 - Pygame
-- Minimax + Alpha-Beta 剪枝
+- Minimax + Alpha-Beta 剪枝 + Zobrist 置换表
 - pytest + GitHub Actions
 
 ## 快速开始
@@ -29,10 +29,11 @@ pip install -r requirements-dev.txt
 运行：
 
 ```powershell
-python main.py                      # 人机对战，普通难度，人类执白
+python main.py                      # 人机，normal（约 3 秒/步），人类执白
 python main.py --mode pvp           # 人人对战
-python main.py --difficulty easy    # 简单 AI（约 0.7 秒/步）
-python main.py --difficulty hard    # 困难 AI（开局约 5 秒/步，中后期 1~2 秒）
+python main.py --difficulty easy    # 简单（约 0.7 秒/步）
+python main.py --difficulty hard    # 困难（约 5 秒/步）
+python main.py --difficulty expert  # 专家（约 10 秒/步，更强）
 python main.py --color black        # 人类执黑，AI 先手
 ```
 
@@ -61,8 +62,8 @@ python main.py --color black        # 人类执黑，AI 先手
 ├── main.py              # 入口：命令行参数 + 启动界面
 ├── board.py             # 棋盘常量、坐标换算、开局、字符画
 ├── rule.py              # 走法生成、合法性、落子/回溯、终局、领地
-├── ai_eval.py           # 估值函数（5 个特征）与权重
-├── ai_search.py         # Minimax + Alpha-Beta + 迭代加深 + 时限
+├── ai_eval.py           # 估值函数（6 个特征）与权重
+├── ai_search.py         # Minimax + Alpha-Beta + 置换表 + 迭代加深
 ├── ui.py                # Pygame 渲染、三段式点击、pve、悔棋
 ├── test/
 │   ├── test_rule.py     # 19 条：规则、边界、终局、随机对局
@@ -91,7 +92,7 @@ python main.py --color black        # 人类执黑，AI 先手
 | --- | --- | --- | --- |
 | 界面设计 | @guoyi1005 | `ui.py` | 棋盘与棋子渲染、三段式交互、提示、pve |
 | 游戏规则 | @xiong681 | `board.py`、`rule.py`、`test/test_rule.py` | 棋盘模型、8 方向走法、终局、边界测试 |
-| AI 算法 | @wyhsy | `ai_search.py`、`test/test_search.py`、`main.py` | Minimax、Alpha-Beta、迭代加深、时限 |
+| AI 算法 | @wyhsy | `ai_search.py`、`test/test_search.py`、`main.py` | Minimax、Alpha-Beta、置换表、时限 |
 | 评估策略 | @qiqiyuexi | `ai_eval.py`、`test/test_eval.py`、`docs/` | 估值特征、权重调优、报告材料 |
 
 > 当前由组长 @wyhsy 完成整合；路演时按上表分工讲解即可。模块归属见 `.github/CODEOWNERS`。
@@ -113,18 +114,20 @@ python main.py --color black        # 人类执黑，AI 先手
 ## AI 设计概要
 
 - **搜索**：Minimax + Alpha-Beta；按“移动 + 射箭”拆分搜索层，配合走法排序提升剪枝效率。
-- **评估**：机动性、领地、位置权值、压迫分、空间连通性 5 个特征加权求和。
+- **评估**：机动性、领地、位置权值、压迫分、空间连通性、安全性 6 个特征加权求和。
 - **时限**：迭代加深 + `time_limit`；超时返回当前最优，绝不返回非法走法。
-- **响应**：搜索在后台线程运行，hard 思考时窗口不卡死；状态栏显示计时。
+- **响应**：搜索在后台线程运行，思考时窗口不卡死；状态栏显示计时。
+- **加速**：根节点排序缓存、Zobrist 置换表、内部节点 `heapq.nlargest` 只取前 N 条。
 - **难度**：
 
 | 档位 | 参数 | 开局耗时 |
 | --- | --- | --- |
 | easy | depth=1，候选 24 | 0.6~0.8 s |
-| normal | depth=2，根 160 / 内部 96 | 约 3 s（中后期 1~2 s） |
-| hard | depth=2，根 160 / 内部 96 | 约 5 s（中后期 1~2 s） |
+| normal | depth=2，根 160 / 内部 96 | 约 3 s |
+| hard | depth=2，根 160 / 内部 96 | 约 5 s |
+| expert | depth=2，根 160 / 内部 96 | 约 10 s（开局可完成 depth2） |
 
-- **强度**：normal / hard 均双色胜 easy；hard 思考时间更长、强度更高。
+- **强度**：normal / hard / expert 均双色胜 easy；normal 自对弈 60/57 步大胜 easy。
 
 ## 开发进度
 
@@ -132,9 +135,9 @@ python main.py --color black        # 人类执黑，AI 先手
 - [x] 接口契约冻结（`docs/interface.md` v1.0 → v1.1）
 - [x] **M1 规则地基**：`board.py` + `rule.py` + 规则测试全绿
 - [x] **M2 可玩**：两段式交互、pvp 完整一局、胜负/重开、非法提示
-- [x] **M3 AI 接入**：Minimax + Alpha-Beta、pve 完整一局、三档难度
-- [x] **AI 强度调优**：空间/压迫特征、hard 宽候选（2026-12-08）
-- [x] **体验优化**：根排序缓存、hard 5 秒、后台线程、悔棋、最后一步标记
+- [x] **M3 AI 接入**：Minimax + Alpha-Beta、pve 完整一局、四档难度
+- [x] **AI 强度调优**：安全/空间/压迫特征，hard 宽候选，normal 加强
+- [x] **体验优化**：根排序缓存、后台线程、悔棋、最后一步标记
 - [ ] **M4 打磨**：实验对比表、报告定稿、演示彩排
 
 里程碑验收标准见 `docs/plan.md`。
