@@ -31,9 +31,9 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--difficulty",
-        choices=["easy", "normal", "hard"],
+        choices=["easy", "normal", "hard", "expert"],
         default="normal",
-        help="AI 难度（影响搜索深度/时限）",
+        help="AI 难度（expert 约 10 秒/步）",
     )
     parser.add_argument(
         "--color",
