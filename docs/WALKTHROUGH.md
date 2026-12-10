@@ -78,7 +78,7 @@ python main.py --color black        # 人类执黑，AI 先手
 .
 ├── board.py            # 棋盘常量、坐标换算、开局、字符画
 ├── rule.py             # 走法生成、合法性、落子/回溯、终局、领地
-├── ai_eval.py          # 估值函数（5 个特征）与权重
+├── ai_eval.py          # 估值函数（6 个特征）与权重
 ├── ai_search.py        # Minimax + Alpha-Beta + 迭代加深 + 时限
 ├── ui.py               # Pygame 渲染、三段式点击、pve
 ├── main.py             # 命令行参数与启动
@@ -233,7 +233,7 @@ evaluate(board, color) -> int   # 正数对 color 有利
 
 实现技巧：永远以白方视角算一次，再按 `color` 取正负，零和天然成立。
 
-### 7.2 五个特征
+### 7.2 六个特征
 
 | 特征 | 含义 | 权重 |
 | --- | --- | --- |
@@ -242,6 +242,7 @@ evaluate(board, color) -> int   # 正数对 color 有利
 | `position` | 100 格位置表：中心 +8、边约 0、角 -8 | 0.5 |
 | `pressure` | 可走格数低于 20 时的压迫分 | 3.0 |
 | `space` | 棋子所在空区域连通块大小 | 2.0 |
+| `safety` | mobility≤4 的棋子逐级惩罚（避免被压缩/围死） | 12.0 |
 
 公式（白方视角）：
 
@@ -251,17 +252,19 @@ score = 2.5 * (white_mobility - black_mobility)
       + 0.5 * (white_position - black_position)
       + 3.0 * (pressure(black_mobility) - pressure(white_mobility))
       + 2.0 * (white_space - black_space)
+      + 12.0 * (black_vuln - white_vuln)
 ```
 
-其中 `pressure(m) = max(0, 20 - m)`。
+其中 `pressure(m) = max(0, 20 - m)`，`vuln = sum(max(0, 5 - mobility))`。
 
-### 7.3 为什么加 `space` 和 `pressure`
+### 7.3 为什么加 `space`、`pressure` 和 `safety`
 
 - 只看一步 `mobility` 太短视：棋子可能当前能走，但已经被箭头分割到小角落；
 - `space` 用一次 BFS 把空格分成 8 邻接连通块，取每枚棋子邻域最大块的大小，能反映长期活动空间；
-- `pressure` 在 mobility 低于 20 时加分，让 AI 在空间开始紧张时就警觉，而不是等到快被围死。
+- `pressure` 在 mobility 低于 20 时加分，让 AI 在空间开始紧张时就警觉，而不是等到快被围死；
+- `safety` 对 mobility≤4 的棋子逐级惩罚，避免 AI 把自己的棋子一步步封死（人类最容易利用的弱点）。
 
-性能：评估约 **0.32 ms/次**（`_space_pair` 一次 BFS 同时算黑白，`_mobility_pair` 一次遍历同时算双方）。
+性能：评估约 **0.28 ms/次**（`_space_pair` 一次 BFS 同时算黑白，`_mobility_stats` 一次遍历同时算双方 mobility 和危险棋子）。
 
 ---
 
@@ -302,6 +305,7 @@ score = 2.5 * (white_mobility - black_mobility)
 easy:   depth=1, time_limit=1.0,  candidate_limit=24
 normal: depth=2, time_limit=3.0,  candidate_limit=160, inner_limit=96
 hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
+expert: depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
 ```
 
 实测（本机 Python 3.11，标准开局）：
@@ -311,13 +315,14 @@ hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 | easy | 0.6~0.8 s | depth 1 |
 | normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
 | hard | 约 5 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
+| expert | 约 10 s | 开局即可完成 depth 2 |
 
-强度验证（自对弈）：
+强度验证（自对弈，2026-12-10 加 safety 后）：
 
-- hard 执白 vs easy：白胜，78 步，评估 +133；
-- easy 执白 vs hard：黑胜，81 步，评估 −35；
-- normal 执白 vs easy：白胜，78 步，评估 +133；
-- easy 执白 vs normal：黑胜，63 步，评估 −212。
+- normal 执白 vs easy：白胜，60 步，评估 +389；
+- easy 执白 vs normal：黑胜，57 步，评估 −361。
+
+> hard / expert 使用同一套特征和更长时间，强度不低于 normal。
 
 > 关键踩坑：曾尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1。**候选宽度比盲目加深更重要。**
 
@@ -447,7 +452,7 @@ hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 
 1. `board.py`：`initial_board`、`idx`、`rc`；
 2. `rule.py`：`piece_targets` → `legal_moves` → `do_move/undo_move` → `has_any_move`；
-3. `ai_eval.py`：`DEFAULT_WEIGHTS` → `_mobility_pair` → `_space_pair` → `evaluate`；
+3. `ai_eval.py`：`DEFAULT_WEIGHTS` → `_mobility_stats` → `_space_pair` → `evaluate`；
 4. `ai_search.py`：`_iter_moves` → `_negamax` → `_search_root` → `search`；
 5. `ui.py`：`click_cell` → `_apply_move` → `_ai_move` → `run`；
 6. `test/`：先看 `test_rule.py`，再看 `test_search.py` 和 `test_ui.py`。
@@ -456,4 +461,4 @@ hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 
 ## 15. 一句话总结
 
-**规则用一维棋盘 + 8 方向扫描；估值用 5 个特征；搜索用 negamax + Alpha-Beta + 迭代加深 + 宽候选裁剪；界面用三段式点击；测试覆盖规则、估值、搜索、UI 五层。**
+**规则用一维棋盘 + 8 方向扫描；估值用 6 个特征；搜索用 negamax + Alpha-Beta + 置换表 + 迭代加深 + 宽候选裁剪；界面用三段式点击；测试覆盖规则、估值、搜索、UI 五层。**

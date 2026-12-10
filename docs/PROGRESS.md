@@ -1,26 +1,27 @@
 # 项目进度对接（队友看这一份）
 
-> 更新：2026-12-08。当前代码以 `dev` 分支为准；本文只保留对当前对接有用的信息。
+> 更新：2026-12-10。当前代码以 `dev` 分支为准；本文只保留对当前对接有用的信息。
 > 详细原理见 `docs/WALKTHROUGH.md`，路演讲解见 `docs/presentation.md`。
 
 ## 1. 当前状态
 
 | 项目 | 状态 |
 | --- | --- |
-| `dev` | `1f71a99`，已包含 M1/M2/M3 + AI 强度调优 + 文档清理 |
-| `main` | `e147f9d`，已通过 release PR #21 同步到 dev 内容 |
+| `dev` | `01514f4`，已包含 M1/M2/M3 + AI 强度调优 + 体验优化 |
+| `main` | `e147f9d`，上次 release 版本；最新 AI 改进待同步 |
 | 测试 | **47 passed**（规则 19 + 评估 8 + 搜索 8 + UI 10 + 冒烟 2） |
 | 运行 | `python main.py`（pve，默认 normal）、`python main.py --mode pvp` |
-| AI | easy 0.6~0.8s / normal 约 3s / hard 约 5s（中后期 1~2s） |
+| AI | easy 0.6~0.8s / normal 约 3s / hard 约 5s / expert 约 10s |
 | 体验 | 后台线程搜索（窗口不卡）、思考计时、悔棋（U）、最后一步标记 |
 
 ## 2. 已完成
 
 - **M1 规则**：10×10 一维棋盘、8 方向走法、射箭、终局、do/undo、边界测试。
 - **M2 界面**：三段式点击（棋子→落点→箭位）、蓝色/橙色高亮、非法提示、右键/ESC 取消、R 重开、胜负/和棋提示。
-- **M3 AI**：Minimax + Alpha-Beta + 迭代加深 + 时限 + 候选裁剪；三档难度；pve 可完整对局。
-- **强度调优**：`space`（空间连通性）和 `pressure`（压迫）特征；hard 根候选 160、内部 96；hard 双色胜 easy、胜 normal。
-- **体验优化**：根节点排序缓存、normal 加宽到 160/96（约 3 秒）、后台线程、思考计时、悔棋、最后一步标记。
+- **M3 AI**：Minimax + Alpha-Beta + 迭代加深 + 时限 + 候选裁剪；四档难度；pve 可完整对局。
+- **强度调优**：`space`（空间）、`pressure`（压迫）、`safety`（安全，mobility≤4 逐级惩罚）；normal/hard 根 160、内部 96。
+- **搜索优化**：Zobrist 置换表、根节点排序缓存、内部 `heapq.nlargest` 只取前 N 条。
+- **体验优化**：后台线程、思考计时、悔棋、最后一步标记。
 - **工程**：CI 四组检查（ubuntu/windows × 3.9/3.11）、无头 UI 测试、性能记录。
 
 ## 3. 未完成（M4）
@@ -37,6 +38,7 @@ cd "C:\Users\ASUS\Desktop\肆如破竹\repo"
 python main.py                      # 人机，normal，人类执白
 python main.py --mode pvp           # 人人
 python main.py --difficulty hard    # 困难（约 5 秒/步）
+python main.py --difficulty expert  # 专家（约 10 秒/步）
 python -m pytest -q                 # 47 passed
 ```
 
@@ -64,7 +66,7 @@ python -m pytest -q                 # 47 passed
 
 1. **用 `.venv` 的 Python**，否则会报 `No module named 'pygame'`。
 2. `board.py` 行尾已统一为 LF，`git status` 应该干净。
-3. hard 档开局约 5 秒；搜索在后台线程运行，窗口不会卡死，状态栏会显示计时。
+3. normal 约 3 秒、hard 约 5 秒、expert 约 10 秒；搜索在后台线程运行，窗口不会卡死。
 4. 远程只保留 `dev`/`main`；旧分支已清理。
 
 ## 8. 下一步怎么接
@@ -73,7 +75,7 @@ python -m pytest -q                 # 47 passed
 | --- | --- |
 | 规则/测试 | 如需继续加强，补终局/边界用例到 `test/test_rule.py` |
 | 界面 | 可加动画、音效、AI 思考进度条；当前已有悔棋/最后一步 |
-| AI | 置换表、杀手走法、评估权重实验；目标在 5 秒内再提升一档 |
+| AI | 杀手走法/历史启发、评估权重实验；expert 档可再加深 |
 | 评估 | 做权重对比实验，填 M4 的数据表 |
 | 报告 | 以 `docs/presentation.md` 为骨架，补实验数据与截图 |
 

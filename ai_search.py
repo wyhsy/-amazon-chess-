@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import heapq
 import random
 import time
 
@@ -80,6 +81,8 @@ DIFFICULTY_SETTINGS = {
     # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
     # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
     "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 160, "inner_limit": 96},
+    # expert：同样的宽候选，但给足 10 秒，让开局也能完成 depth2
+    "expert": {"depth": 2, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
 }
 
 #: 最近一次 search 的统计（调试 / 性能基线用，不属于接口契约）
@@ -195,13 +198,16 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
 
     # 排序：优先试置换表里的 best_move，其余按中心度
     hint = entry[3] if entry is not None else None
-    if hint is not None:
-        moves.sort(key=lambda m: (m != hint, _move_order_score(m)), reverse=True)
-    else:
-        moves.sort(key=_move_order_score, reverse=True)
     limit = inner_limit if inner_limit else candidate_limit
-    if limit:
-        moves = moves[:limit]
+    if hint is not None:
+        key = lambda m: (m != hint, _move_order_score(m))
+    else:
+        key = _move_order_score
+    if limit and len(moves) > limit:
+        # 只取前 limit 条，O(n log k)，比全排序快很多
+        moves = heapq.nlargest(limit, moves, key=key)
+    else:
+        moves.sort(key=key, reverse=True)
 
     best = -INF
     best_move = None

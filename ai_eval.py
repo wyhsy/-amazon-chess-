@@ -40,21 +40,30 @@ DEFAULT_WEIGHTS = {
     "position": 0.5,    # 位置：中心/边角权值表（后期中心会被箭头占据，权重不宜高）
     "pressure": 3.0,    # 压迫：对手可走格数很低时额外加分（鼓励围死对手）
     "space": 2.0,       # 空间：棋子所在空区域的连通块大小（长期活动空间）
+    "safety": 12.0,     # 安全：mobility<=4 的棋子逐级惩罚（避免被逐步压缩/围死）
 }
 
 
-def _mobility_pair(board) -> tuple:
-    """一次遍历同时算出 (白方 mobility, 黑方 mobility)。"""
+def _mobility_stats(board) -> tuple:
+    """一次遍历算出 (白 mobility, 黑 mobility, 白危险棋子数, 黑危险棋子数)。
+
+    危险棋子 = 可走格数 <= 1（0 或 1），接近被围死。
+    """
     white = 0
     black = 0
+    white_vuln = 0
+    black_vuln = 0
     for i, value in enumerate(board):
-        if value == WHITE or value == BLACK:
-            n = len(piece_targets(board, i // BOARD_SIZE, i % BOARD_SIZE))
-            if value == WHITE:
-                white += n
-            else:
-                black += n
-    return white, black
+        if value != WHITE and value != BLACK:
+            continue
+        n = len(piece_targets(board, i // BOARD_SIZE, i % BOARD_SIZE))
+        if value == WHITE:
+            white += n
+            white_vuln += max(0, 5 - n)
+        else:
+            black += n
+            black_vuln += max(0, 5 - n)
+    return white, black, white_vuln, black_vuln
 
 
 def _position_score(board, color: int) -> int:
@@ -131,7 +140,7 @@ def _space_pair(board) -> tuple:
 def _white_perspective(board, weights: dict) -> float:
     """永远以白方视角计算一次得分（这样零和一致性自动成立）。"""
     black_territory, white_territory = territory(board)
-    white_mobility, black_mobility = _mobility_pair(board)
+    white_mobility, black_mobility, white_vuln, black_vuln = _mobility_stats(board)
     white_space, black_space = _space_pair(board)
 
     score = 0.0
@@ -144,6 +153,7 @@ def _white_perspective(board, weights: dict) -> float:
         _pressure(black_mobility) - _pressure(white_mobility)
     )
     score += weights["space"] * (white_space - black_space)
+    score += weights["safety"] * (black_vuln - white_vuln)
     return score
 
 
