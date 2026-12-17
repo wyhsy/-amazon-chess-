@@ -32,7 +32,7 @@ pip install -r requirements-dev.txt
 python main.py                      # 人机，normal（约 3 秒/步），人类执白
 python main.py --mode pvp           # 人人对战
 python main.py --difficulty easy    # 简单（约 0.7 秒/步）
-python main.py --difficulty hard    # 困难（约 5 秒/步）
+python main.py --difficulty hard    # 困难（约 6 秒/步）
 python main.py --difficulty expert  # 专家（约 10 秒/步，更强）
 python main.py --color black        # 人类执黑，AI 先手
 ```
@@ -117,17 +117,17 @@ python main.py --color black        # 人类执黑，AI 先手
 - **评估**：机动性、领地、位置权值、压迫分、空间连通性、安全性 6 个特征加权求和。
 - **时限**：迭代加深 + `time_limit`；超时返回当前最优，绝不返回非法走法。
 - **响应**：搜索在后台线程运行，思考时窗口不卡死；状态栏显示计时。
-- **加速**：根节点排序缓存、Zobrist 置换表、内部节点 `heapq.nlargest` 只取前 N 条。
+- **加速**：预计算皇后射线、评估邻接表（评估快约 3 倍）、根节点排序缓存、Zobrist 置换表、内部节点 `heapq.nlargest` 只取前 N 条。
 - **难度**：
 
 | 档位 | 参数 | 开局耗时 |
 | --- | --- | --- |
 | easy | depth=1，候选 24 | 0.6~0.8 s |
 | normal | depth=2，根 160 / 内部 96 | 约 3 s |
-| hard | depth=2，根 160 / 内部 96 | 约 5 s |
-| expert | depth=2，根 160 / 内部 96 | 约 10 s（开局可完成 depth2） |
+| hard | depth=2，根 160 / 内部 96 | 约 6 s（可完成 depth2） |
+| expert | depth=3，根 160 / 内部 96 | 约 10 s（通常 depth2，后期尝试 depth3） |
 
-- **强度**：normal / hard / expert 均双色胜 easy；normal 自对弈 60/57 步大胜 easy。
+- **强度**：白方对 easy 大胜；黑方在 depth1 宽候选下可胜 easy。depth2 对弱对手/黑方偏保守，权重与搜索仍在继续调优。
 
 ## 开发进度
 

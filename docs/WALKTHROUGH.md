@@ -264,7 +264,7 @@ score = 2.5 * (white_mobility - black_mobility)
 - `pressure` 在 mobility 低于 20 时加分，让 AI 在空间开始紧张时就警觉，而不是等到快被围死；
 - `safety` 对 mobility≤4 的棋子逐级惩罚，避免 AI 把自己的棋子一步步封死（人类最容易利用的弱点）。
 
-性能：评估约 **0.28 ms/次**（`_space_pair` 一次 BFS 同时算黑白，`_mobility_stats` 一次遍历同时算双方 mobility 和危险棋子）。
+性能：评估约 **0.08 ms/次**（预计算 8 邻接表；`_space_pair` 一次 BFS 同时算黑白，`_territory_pair` / `_position_pair` / `_mobility_stats` 均一次遍历算双方）。
 
 ---
 
@@ -304,8 +304,8 @@ score = 2.5 * (white_mobility - black_mobility)
 ```python
 easy:   depth=1, time_limit=1.0,  candidate_limit=24
 normal: depth=2, time_limit=3.0,  candidate_limit=160, inner_limit=96
-hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
-expert: depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
+hard:   depth=2, time_limit=6.0,  candidate_limit=160, inner_limit=96
+expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 ```
 
 实测（本机 Python 3.11，标准开局）：
@@ -314,19 +314,24 @@ expert: depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
 | --- | --- | --- |
 | easy | 0.6~0.8 s | depth 1 |
 | normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
-| hard | 约 5 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
-| expert | 约 10 s | 开局即可完成 depth 2 |
+| hard | 约 5.5 s | depth 2（6 秒内完成） |
+| expert | 约 10 s | 通常 depth 2；后期走法少时尝试 depth 3 |
 
-强度验证（自对弈，2026-12-10 加 safety 后）：
+强度验证（2026-12-11 加速后）：
 
 - normal 执白 vs easy：白胜，60 步，评估 +389；
-- easy 执白 vs normal：黑胜，57 步，评估 −361。
+- easy 执白 vs normal（depth2 黑方）：白胜，82 步，评估 +23（depth2 对弱对手偏保守）；
+- 黑方用 depth1 宽候选：黑胜，37 步，评估 −470。
 
-> hard / expert 使用同一套特征和更长时间，强度不低于 normal。
+> hard / expert 使用同一套特征和更长时间；比赛/人类对局建议 depth2/3 档。
 
 > 关键踩坑：曾尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1。**候选宽度比盲目加深更重要。**
 
-> 体验优化：根节点排序只做一次（iteration 各层复用）；normal 加宽到 160/96（约 3 秒）、hard 压到 5 秒；搜索放到后台线程，窗口不卡，状态栏显示计时。置换表（Zobrist）已接入，供更深搜索使用。
+> 体验优化：根节点排序只做一次（iteration 各层复用）；搜索放到后台线程，窗口不卡，状态栏显示计时。置换表（Zobrist）已接入，供更深搜索使用。
+
+> 2026-12-11 性能加速：`rule.py` 预计算皇后射线、`ai_eval.py` 预计算邻接表并合并遍历，评估从约 0.25ms 降到约 0.08ms；hard 6 秒可完成 depth2，expert 10 秒通常 depth2、后期尝试 depth3。
+
+> 注意：在当前评估下，depth2 面对弱对手时偏保守（容易输给贪心的 easy 白方）；depth1 宽候选对弱对手更强。比赛/人类对局建议用 hard 或 expert。
 
 ---
 

@@ -13,7 +13,7 @@ from collections import namedtuple
 
 from board import (
     Board, BOARD_SIZE, EMPTY, BLACK, WHITE, ARROW,
-    idx, in_bounds, at, clone,
+    idx, rc, in_bounds, at, clone,
 )
 
 # ===== 胜负常量 =====
@@ -34,18 +34,39 @@ _DIRECTIONS = [
 
 
 # ====================== 内部工具 ======================
+def _build_rays() -> tuple:
+    """预计算每个格子 8 个方向上的格子索引序列（性能优化）。"""
+    rays = []
+    for r in range(BOARD_SIZE):
+        for c in range(BOARD_SIZE):
+            per_dir = []
+            for dr, dc in _DIRECTIONS:
+                line = []
+                nr, nc = r + dr, c + dc
+                while in_bounds(nr, nc):
+                    line.append(idx(nr, nc))
+                    nr += dr
+                    nc += dc
+                per_dir.append(tuple(line))
+            rays.append(tuple(per_dir))
+    return tuple(rays)
+
+
+_RAYS = _build_rays()
+
+
 def _targets(board: Board, r: int, c: int) -> list[tuple[int, int]]:
     """
     从 (r,c) 出发，沿 8 方向所有可达空位。
     棋子移动和射箭规则完全相同，共用此函数。
+    使用预计算射线，避免每个格子重复做 in_bounds / 坐标递增。
     """
     result = []
-    for dr, dc in _DIRECTIONS:
-        nr, nc = r + dr, c + dc
-        while in_bounds(nr, nc) and at(board, nr, nc) == EMPTY:
-            result.append((nr, nc))
-            nr += dr
-            nc += dc
+    for ray in _RAYS[idx(r, c)]:
+        for j in ray:
+            if board[j] != EMPTY:
+                break
+            result.append(rc(j))
     return result
 
 

@@ -80,9 +80,9 @@ DIFFICULTY_SETTINGS = {
     "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 160, "inner_limit": 96},
     # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
     # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
-    "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 160, "inner_limit": 96},
-    # expert：同样的宽候选，但给足 10 秒，让开局也能完成 depth2
-    "expert": {"depth": 2, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
+    "hard": {"depth": 2, "time_limit": 6.0, "candidate_limit": 160, "inner_limit": 96},
+    # expert：10 秒；大部分局面完成 depth2，后期走法少时有机会完成 depth3
+    "expert": {"depth": 3, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
 }
 
 #: 最近一次 search 的统计（调试 / 性能基线用，不属于接口契约）
