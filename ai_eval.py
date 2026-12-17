@@ -17,13 +17,29 @@
 from __future__ import annotations
 
 from board import BLACK, BOARD_SIZE, CELL_COUNT, EMPTY, WHITE, idx, in_bounds
-from rule import piece_targets, territory
+from rule import piece_targets
 
 #: 8 邻接方向（用于空格连通块）
 _NEIGHBORS = (
     (1, 0), (-1, 0), (0, 1), (0, -1),
     (1, 1), (1, -1), (-1, 1), (-1, -1),
 )
+
+
+def _build_neighbor_indices() -> tuple:
+    """预计算每格的 8 个邻居索引（性能优化）。"""
+    result = []
+    for r in range(BOARD_SIZE):
+        for c in range(BOARD_SIZE):
+            result.append(tuple(
+                idx(r + dr, c + dc)
+                for dr, dc in _NEIGHBORS
+                if in_bounds(r + dr, c + dc)
+            ))
+    return tuple(result)
+
+
+_NEIGHBOR_INDICES = _build_neighbor_indices()
 
 #: 位置权值表（100 格）：中心高、边角低。
 #: 中心 4 格 +8，边上约 0，四角 -8；用于 _position_score。
@@ -88,12 +104,39 @@ def _pressure(mobility: int) -> int:
     return max(0, 20 - mobility)
 
 
+def _territory_pair(board) -> tuple:
+    """一次遍历算出 (黑方领地, 白方领地)，等价 rule.territory。"""
+    black = 0
+    white = 0
+    for i, value in enumerate(board):
+        if value != BLACK and value != WHITE:
+            continue
+        for k in _NEIGHBOR_INDICES[i]:
+            if board[k] == EMPTY:
+                if value == BLACK:
+                    black += 1
+                else:
+                    white += 1
+    return black, white
+
+
+def _position_pair(board) -> tuple:
+    """一次遍历算出 (白方位置分, 黑方位置分)。"""
+    white = 0
+    black = 0
+    for i, value in enumerate(board):
+        if value == WHITE:
+            white += POSITION_TABLE[i]
+        elif value == BLACK:
+            black += POSITION_TABLE[i]
+    return white, black
+
+
 def _space_pair(board) -> tuple:
     """一次 BFS 同时算出 (白方空间, 黑方空间)。
 
     先把所有空格按 8 邻接分成连通块，再对每枚棋子取它 8 邻域中最大的块。
-    这样能区分“棋子被箭头分割到小角落”和“棋子身处大片空区域”，
-    比一步 mobility 更能反映长期活动力。纯函数。
+    使用预计算邻接表，避免重复 in_bounds / idx。
     """
     size_of = [0] * CELL_COUNT
     seen = [False] * CELL_COUNT
@@ -107,14 +150,10 @@ def _space_pair(board) -> tuple:
         while stack:
             j = stack.pop()
             cells.append(j)
-            r, c = divmod(j, BOARD_SIZE)
-            for dr, dc in _NEIGHBORS:
-                nr, nc = r + dr, c + dc
-                if in_bounds(nr, nc):
-                    k = idx(nr, nc)
-                    if board[k] == EMPTY and not seen[k]:
-                        seen[k] = True
-                        stack.append(k)
+            for k in _NEIGHBOR_INDICES[j]:
+                if board[k] == EMPTY and not seen[k]:
+                    seen[k] = True
+                    stack.append(k)
         size = len(cells)
         for j in cells:
             size_of[j] = size
@@ -124,12 +163,10 @@ def _space_pair(board) -> tuple:
     for i, value in enumerate(board):
         if value != WHITE and value != BLACK:
             continue
-        r, c = divmod(i, BOARD_SIZE)
         best = 0
-        for dr, dc in _NEIGHBORS:
-            nr, nc = r + dr, c + dc
-            if in_bounds(nr, nc):
-                best = max(best, size_of[idx(nr, nc)])
+        for k in _NEIGHBOR_INDICES[i]:
+            if size_of[k] > best:
+                best = size_of[k]
         if value == WHITE:
             white_total += best
         else:
@@ -139,16 +176,15 @@ def _space_pair(board) -> tuple:
 
 def _white_perspective(board, weights: dict) -> float:
     """永远以白方视角计算一次得分（这样零和一致性自动成立）。"""
-    black_territory, white_territory = territory(board)
+    black_territory, white_territory = _territory_pair(board)
     white_mobility, black_mobility, white_vuln, black_vuln = _mobility_stats(board)
     white_space, black_space = _space_pair(board)
+    white_pos, black_pos = _position_pair(board)
 
     score = 0.0
     score += weights["mobility"] * (white_mobility - black_mobility)
     score += weights["territory"] * (white_territory - black_territory)
-    score += weights["position"] * (
-        _position_score(board, WHITE) - _position_score(board, BLACK)
-    )
+    score += weights["position"] * (white_pos - black_pos)
     score += weights["pressure"] * (
         _pressure(black_mobility) - _pressure(white_mobility)
     )
