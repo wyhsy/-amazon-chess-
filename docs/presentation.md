@@ -258,9 +258,9 @@ DIFFICULTY_SETTINGS = {
     "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
     "normal": {"depth": 2, "time_limit": 3.0,
                "candidate_limit": 160, "inner_limit": 96},
-    "hard":   {"depth": 2, "time_limit": 5.0,
+    "hard":   {"depth": 2, "time_limit": 6.0,
                "candidate_limit": 160, "inner_limit": 96},
-    "expert": {"depth": 2, "time_limit": 10.0,
+    "expert": {"depth": 3, "time_limit": 10.0,
                "candidate_limit": 160, "inner_limit": 96},
 }
 ```
@@ -284,16 +284,16 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 | --- | --- | --- |
 | easy | 0.6~0.8 s | depth 1 |
 | normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
-| hard | 约 5 s（开局） | depth 1；中后期走法减少后可到 depth 2 |
-| expert | 约 10 s | 开局即可完成 depth 2 |
+| hard | 约 6 s（开局） | 开局即可完成 depth 2 |
+| expert | 约 10 s | 通常 depth 2；后期走法少时尝试 depth 3 |
 
-强度验证（自对弈，加 safety 后）：
+强度验证：
 
 - normal 执白 vs easy：白胜，60 步，评估 +389；
-- easy 执白 vs normal：黑胜，57 步，评估 −361。
-- hard / expert 使用同一套特征和更长时间，强度不低于 normal。
+- easy 执白 vs normal（depth2 黑方）：白胜，82 步，评估 +23（depth2 对弱对手偏保守）；
+- 黑方用 depth1 宽候选：黑胜，37 步，评估 −470。
 
-结论：安全 + 空间 + 宽候选让 normal 就能双色大胜 easy；hard / expert 通过更长时间换取更完整搜索，窗口由后台线程保证不卡。
+结论：白方（depth2）很强；黑方在当前评估下 depth1 宽候选更强。比赛/人类对局建议 hard/expert（或让 AI 执白）。
 
 ---
 
