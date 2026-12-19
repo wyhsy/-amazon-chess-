@@ -4,7 +4,7 @@
 
 ## 项目简介
 
-基于 Python + Pygame 的亚马逊棋（Amazon Chess）人机对战游戏：完整棋规、Minimax + Alpha-Beta AI、人人/人机两种模式、三档难度、45 个自动化测试。
+基于 Python + Pygame 的亚马逊棋（Amazon Chess）人机对战游戏：完整棋规、Minimax + Alpha-Beta AI、人人/人机两种模式、三档难度、47 个自动化测试。
 
 ## 技术栈
 
@@ -31,8 +31,8 @@ pip install -r requirements-dev.txt
 ```powershell
 python main.py                      # 人机对战，普通难度，人类执白
 python main.py --mode pvp           # 人人对战
-python main.py --difficulty easy    # 简单 AI（约 0.7 秒/步）
-python main.py --difficulty hard    # 困难 AI（开局约 10 秒/步，中后期 1~2 秒）
+python main.py --difficulty easy    # 简单 AI（约 0.2~0.4 秒/步）
+python main.py --difficulty hard    # 困难 AI（开局约 4 秒/步，中后期通常 1 秒内）
 python main.py --color black        # 人类执黑，AI 先手
 ```
 
@@ -46,9 +46,15 @@ python main.py --color black        # 人类执黑，AI 先手
 测试与工具：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q          # 45 passed
+.\.venv\Scripts\python.exe -m pytest -q          # 47 passed（Linux CI 全绿）
 .\.venv\Scripts\python.exe tools\random_game.py 200
+.\.venv\Scripts\python.exe tools\benchmark.py timing       # 深度/宽度耗时表
+.\.venv\Scripts\python.exe tools\benchmark.py weight-timing # 权重耗时表
+.\.venv\Scripts\python.exe tools\benchmark.py weights --max-plies 120  # 权重强度表
+.\.venv\Scripts\python.exe tools\benchmark.py depths --max-plies 120   # 深度强度表
 ```
+
+> 本机 Windows 若出现 pygame `SysFont` 的 `TypeError: expected str, bytes or os.PathLike object, not int`，属于 pygame 2.5.2 读取注册表字体的环境问题，只影响 `test_ui.py` 的 8 项用例，不影响游戏运行与 AI 相关 39 项测试。
 
 > 一定要用 `.venv` 里的 Python。直接用系统 Python 会报 `ModuleNotFoundError: No module named 'pygame'`。
 
@@ -65,12 +71,14 @@ python main.py --color black        # 人类执黑，AI 先手
 ├── test/
 │   ├── test_rule.py     # 19 条：规则、边界、终局、随机对局
 │   ├── test_eval.py     # 8 条：零和、纯函数、位置表
-│   ├── test_search.py   # 8 条：合法走法、超时、难度入口
+│   ├── test_search.py   # 10 条：合法走法、超时、权重、难度入口
 │   ├── test_ui.py       # 8 条：无头点击状态机、pve
 │   └── test_smoke.py    # 2 条：环境自检
 ├── tools/random_game.py # 控制台随机对局（无界面规则演示）
+├── tools/benchmark.py   # 深度/权重强度与耗时对比实验
 ├── docs/
 │   ├── WALKTHROUGH.md   # 从零到有完整手册（先读这个）
+│   ├── experiments.md   # 深度/权重对比实验数据
 │   ├── PROGRESS.md      # 进度对接（队友看这个）
 │   ├── presentation.md  # 路演讲解稿 / Q&A
 │   ├── interface.md     # 接口契约
@@ -117,11 +125,11 @@ python main.py --color black        # 人类执黑，AI 先手
 
 | 档位 | 参数 | 开局耗时 |
 | --- | --- | --- |
-| easy | depth=1，候选 24 | 0.75 s |
-| normal | depth=2，候选 48 | 2.9 s |
-| hard | depth=2，根 160 / 内部 96 | 约 10 s（中后期 1~2 s） |
+| easy | depth=1，候选 24 | 约 0.2 s |
+| normal | depth=2，候选 48 | 约 1.6 s |
+| hard | depth=2，根 160 / 内部 96 | 约 4.2 s（中后期通常 1 秒内） |
 
-- **强度**：hard 双色胜 easy；hard 胜 normal（自对弈验证）。
+- **强度**：hard 双色胜 easy；hard 胜 normal（自对弈验证）。完整深度/权重对比见 `docs/experiments.md`。
 
 ## 开发进度
 
@@ -131,7 +139,9 @@ python main.py --color black        # 人类执黑，AI 先手
 - [x] **M2 可玩**：两段式交互、pvp 完整一局、胜负/重开、非法提示
 - [x] **M3 AI 接入**：Minimax + Alpha-Beta、pve 完整一局、三档难度
 - [x] **AI 强度调优**：空间/压迫特征、hard 宽候选（2026-12-08）
-- [ ] **M4 打磨**：实验对比表、报告定稿、演示彩排
+- [x] **AI 速度优化**：评估函数约 5 倍提速、根排序复用、杀手/历史启发；hard 开局降到约 4 秒（2026-12-18）
+- [x] **M4 实验数据**：不同深度/宽度的耗时与强度、不同权重的耗时与强度对比（见 `docs/experiments.md`）
+- [ ] **M4 打磨**：报告定稿、演示彩排、README 截图/GIF
 
 里程碑验收标准见 `docs/plan.md`。
 
@@ -140,6 +150,7 @@ python main.py --color black        # 人类执黑，AI 先手
 | 文档 | 用途 |
 | --- | --- |
 | `docs/WALKTHROUGH.md` | **从零到有完整手册**（原理 + 代码 + 踩坑） |
+| `docs/experiments.md` | 深度/权重对比实验数据与复现命令 |
 | `docs/PROGRESS.md` | **进度对接**（队友先看这个） |
 | `docs/presentation.md` | 路演讲解稿 / 答辩 Q&A |
 | `docs/interface.md` | 接口契约：棋盘、Move、模块签名 |
