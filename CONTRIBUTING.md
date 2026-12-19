@@ -23,7 +23,7 @@
 > | 组长 @wyhsy | 定接口与里程碑（见 `docs/interface.md`）、派发任务、审阅并合并所有 PR、`main` 发布、维护 `.github/` 与 CI |
 > | 队友 @guoyi1005 / @xiong681 / @qiqiyuexi | 按派发任务实现自己模块的文件 → 本地跑通 `pytest -q` → 开 feature 分支提 PR（**不需要 Approve 任何 PR，也不需要碰仓库设置**） |
 >
-> **当前状态（2026-12-08）**：M1/M2/M3 与 AI 强度调优已由组长 @wyhsy 整合到 `dev`，45 个测试全绿。队友如继续参与，按下面的流程提 PR 到 `dev` 即可；当前进度见 `docs/PROGRESS.md`，原理见 `docs/WALKTHROUGH.md`。
+> **当前状态（2026-12-18）**：M1/M2/M3、AI 强度调优与对比实验已完成，共 47 个测试（非 UI 39 项本地全绿，UI 8 项受本机 pygame 字体环境影响）。队友如继续参与，按下面的流程提 PR 到 `dev` 即可；当前进度见 `docs/PROGRESS.md`，原理见 `docs/WALKTHROUGH.md`，实验数据见 `docs/experiments.md`。
 >
 > **只改自己模块的文件**；需要改接口或动别人文件，先在群里说明，由组长拍板。
 

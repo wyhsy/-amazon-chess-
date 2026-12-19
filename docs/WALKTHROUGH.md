@@ -12,7 +12,7 @@
 - **一回合**：先移动一枚己方棋子，再从落点射一支箭；箭头变成永久障碍。
 - **胜负**：轮到某方时无任何合法走法，该方判负；双方都无路可走为和棋。领地只用于 AI 估值，**不判胜负**。
 - **技术栈**：Python 3.9+、Pygame、pytest；AI 使用 Minimax + Alpha-Beta。
-- **最终形态**：人人对战（pvp）、人机对战（pve，三档难度）、45 个自动化测试、完整路演材料。
+- **最终形态**：人人对战（pvp）、人机对战（pve，三档难度）、47 个自动化测试、完整路演材料。
 
 ---
 
@@ -47,7 +47,7 @@ pip install -r requirements-dev.txt
 python main.py                      # 人机对战，普通难度，人类执白
 python main.py --mode pvp           # 人人对战
 python main.py --difficulty easy    # 简单 AI（约 0.7 秒/步）
-python main.py --difficulty hard    # 困难 AI（开局约 10 秒/步，中后期 1~2 秒）
+python main.py --difficulty hard    # 困难 AI（开局约 4 秒/步，中后期通常 1 秒内）
 python main.py --color black        # 人类执黑，AI 先手
 ```
 
@@ -61,7 +61,7 @@ python main.py --color black        # 人类执黑，AI 先手
 ### 3.3 测试与工具
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q        # 45 passed
+.\.venv\Scripts\python.exe -m pytest -q        # 47 项（非 UI 39 项本地全绿）
 .\.venv\Scripts\python.exe tools\random_game.py 200   # 无界面随机对局
 ```
 
@@ -258,7 +258,7 @@ score = 2.5 * (white_mobility - black_mobility)
 - `space` 用一次 BFS 把空格分成 8 邻接连通块，取每枚棋子邻域最大块的大小，能反映长期活动空间；
 - `pressure` 在 mobility 低于 20 时加分，让 AI 在空间开始紧张时就警觉，而不是等到快被围死。
 
-性能：评估约 **0.32 ms/次**（`_space_pair` 一次 BFS 同时算黑白，`_mobility_pair` 一次遍历同时算双方）。
+性能：优化后评估约 **0.084 ms/次**（旧实现约 0.42 ms）；预计算 8 邻接与 8 方向射线，一次扫描同时算双方 mobility，一次邻接表 BFS 同时算双方 space；与原实现在 280 个随机局面上逐项一致。
 
 ---
 
@@ -280,42 +280,44 @@ score = 2.5 * (white_mobility - black_mobility)
 
 - 开局一方 2176 条走法；
 - 全宽 depth=2 叶节点约 400 万；
-- Python 每个叶节点还要估值，3 秒内不可能完成。
+- Python 每个叶节点还要估值，几秒内不可能完成。
 
-### 8.4 五个工程优化
+### 8.4 主要工程优化
 
 1. **分步生成**：`piece_targets + shot_targets` 惰性生成，不一次性构造几千个 `Move`；
 2. **就地回溯**：`do_move/undo_move`，每层只改 3 个格子；
 3. **迭代加深**：depth 1 → 2，超时返回上一层最优；
 4. **时限控制**：每 512 节点检查 `perf_counter()`，超时抛 `_Timeout`；
 5. **走法排序 + 候选裁剪**：
-   - 根节点：对每条走法做一次静态估值，按分数降序；
-   - 内部节点：按落点/箭位中心度排序；
-   - `candidate_limit` 控制根节点，`inner_limit` 控制内部节点。
+   - 根节点：对每条走法做一次静态估值并按分数降序；排序在 `search` 开头只做一次，迭代加深各层复用，本层完成后再把最优走法移到最前；
+   - 内部节点：按“中心度 + 杀手走法 + 历史启发”排序，取前 `inner_limit` 条；
+   - `candidate_limit` 控制根节点，`inner_limit` 控制内部节点；
+   - 超时则退回已评估候选或原合法走法，保证不返回 `None`/非法走法。
+6. **评估预计算**：预计算邻接表与 8 方向射线，单次评估从约 0.42 ms 降到约 0.084 ms。
 
 ### 8.5 难度参数
 
 ```python
 easy:   depth=1, time_limit=1.0,  candidate_limit=24
 normal: depth=2, time_limit=3.0,  candidate_limit=48
-hard:   depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
+hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 ```
 
-实测（本机 Python 3.11，标准开局）：
+实测（本机 Python 3.11，标准开局；`docs/experiments.md` 含各深度/宽度明细）：
 
 | 档位 | 开局耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 0.75 s | depth 1 |
-| normal | 2.9 s | depth 2 |
-| hard | 10 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
+| easy | 约 0.19 s | depth 1 |
+| normal | 约 1.6 s | depth 2 |
+| hard | 约 4.2 s | depth 2 |
 
-强度验证（自对弈）：
+强度验证（旧版宽候选自对弈）：
 
 - hard 执白 vs easy：白胜，78 步，评估 +133；
 - easy 执白 vs hard：黑胜，87 步，评估 −21；
 - hard vs normal：hard 胜，62 步，评估 +216。
 
-> 关键踩坑：曾尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1。**候选宽度比盲目加深更重要。**
+> 关键踩坑：早期版本尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1；当前版本在相同窄候选下的小样本自对弈中 depth=3 反而 4-0 领先（见 `docs/experiments.md`），但耗时是 depth=2 的数倍。默认 hard 仍用 depth=2 + 宽候选，优先在 5 秒内保持较宽的选择面。
 
 ---
 
@@ -345,7 +347,7 @@ hard:   depth=2, time_limit=10.0, candidate_limit=160, inner_limit=96
         → AI 落子、切回人类
 ```
 
-hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提示。如果后续要完全流畅，可以把搜索放到线程里。
+hard 档开局会卡约 4 秒（同步搜索），状态栏会提前显示提示。如果后续要完全流畅，可以把搜索放到线程里。
 
 ---
 
@@ -355,14 +357,14 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 | --- | --- | --- |
 | `test/test_rule.py` | 19 | 开局、走法数、穿子、箭位、do/undo、围死、和棋、50 步随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、空棋盘、位置表、中心/角落 |
-| `test/test_search.py` | 8 | 合法走法、无路可走、不修改棋盘、超时、候选裁剪、难度入口 |
+| `test/test_search.py` | 10 | 合法走法、无路可走、不修改棋盘、超时、候选裁剪、自定义权重、难度入口 |
 | `test/test_ui.py` | 8 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋 |
 | `test/test_smoke.py` | 2 | 环境自检 |
 
 运行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 45 passed
+.\.venv\Scripts\python.exe -m pytest -q    # 47 项（非 UI 39 项本地全绿）
 ```
 
 无头 UI 测试通过 `SDL_VIDEODRIVER=dummy` 创建窗口，不弹真实界面。
@@ -388,7 +390,7 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 ### 12.1 演示前
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 确认 45 passed
+.\.venv\Scripts\python.exe -m pytest -q    # 共 47 项；非 UI 39 项本地全绿，UI 8 项受 pygame 字体环境影响
 ```
 
 准备一局 pvp、一局 pve 的录屏备份，防止现场环境问题。
@@ -410,10 +412,10 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 ```
 
 - 人类走一步；
-- 状态栏“AI 思考中…”，开局约 10 秒；
+- 状态栏“AI 思考中…”，开局约 4 秒；
 - AI 自动移动 + 射箭。
 
-如果现场不想等，用 `--difficulty normal`（约 3 秒/步）。
+如果现场不想等，用 `--difficulty normal`（约 1.6 秒/步）。
 
 ### 12.4 无界面规则演示
 
@@ -427,10 +429,9 @@ hard 档开局会卡约 10 秒（同步搜索），状态栏会提前显示提�
 
 | 方向 | 收益 | 成本 |
 | --- | --- | --- |
-| 根节点排序缓存 / 置换表 | 减少重复搜索，hard 从 10 秒降到 5 秒左右 | 中 |
+| 置换表（根排序缓存 / 杀手/历史启发已完成） | 进一步减少重复搜索 | 中 |
 | 搜索放线程 | UI 不再卡顿 | 低 |
-| 权重实验 | 找到更稳的黑白平衡 | 低（但需要多局对弈） |
-| 杀手走法 / 历史启发 | 提高剪枝率 | 中 |
+| 扩大权重自对弈样本 | 找到更稳的黑白平衡（初版见 `docs/experiments.md`） | 低（但需要多局对弈） |
 | 开局库 | 避免开局弱手 | 低 |
 | 更多评估特征（连通性、箭头封锁） | 提升中后期判断 | 中 |
 | 线程/进度条、悔棋、动画 | 演示体验 | 低 |

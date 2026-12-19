@@ -1,4 +1,4 @@
-"""局面估值（M2 阶段骨架）。
+"""局面估值。
 
 契约（docs/interface.md 第 4 节）：
     evaluate(board, color) -> int   # 正数表示对 color 有利，负数不利
@@ -10,19 +10,49 @@
     2. **纯函数**：不允许修改传入的 board。
     3. 不允许 import pygame / ui。
 
-已完成：机动性（可走格数差）+ 领地（8 邻域空格差）+ 位置权值表 + 可调权重框架。
-后续可继续增加：连通性、空间分割、箭头对己方活动力的影响（M4 调优）。
+特征：机动性、领地、位置权值表、压迫、空间连通性。
+性能优化（M4）：
+    - 预计算每格的 8 条射线与 8 个邻格，避免估值热路径里反复调用
+      in_bounds / at / idx / divmod；
+    - 空间连通块 BFS 直接使用邻接表，O(空位数) 而不是每格再算边界；
+    - 结果与原实现逐项一致（已用随机局面做等价性回归）。
 """
 
 from __future__ import annotations
 
-from board import BLACK, BOARD_SIZE, CELL_COUNT, EMPTY, WHITE, idx, in_bounds
-from rule import piece_targets, territory
+from board import BLACK, BOARD_SIZE, CELL_COUNT, EMPTY, WHITE
 
-#: 8 邻接方向（用于空格连通块）
-_NEIGHBORS = (
+#: 8 邻接方向（用于空格连通块与领地）
+_DIRECTIONS = (
     (1, 0), (-1, 0), (0, 1), (0, -1),
     (1, 1), (1, -1), (-1, 1), (-1, -1),
+)
+
+
+def _build_rays() -> tuple:
+    """预计算每格的 8 条射线（每条射线是到边界为止的格子下标元组）。"""
+    rays = []
+    for i in range(CELL_COUNT):
+        r, c = divmod(i, BOARD_SIZE)
+        cell_rays = []
+        for dr, dc in _DIRECTIONS:
+            ray = []
+            nr, nc = r + dr, c + dc
+            while 0 <= nr < BOARD_SIZE and 0 <= nc < BOARD_SIZE:
+                ray.append(nr * BOARD_SIZE + nc)
+                nr += dr
+                nc += dc
+            cell_rays.append(tuple(ray))
+        rays.append(tuple(cell_rays))
+    return tuple(rays)
+
+
+#: _RAYS[i][d] = 从格子 i 沿方向 d 的一串下标（不含 i）
+_RAYS = _build_rays()
+#: _ADJ[i] = 格子 i 在棋盘内的 8 邻格下标
+_ADJ = tuple(
+    tuple(ray[0] for ray in cell_rays if ray)
+    for cell_rays in _RAYS
 )
 
 #: 位置权值表（100 格）：中心高、边角低。
@@ -37,24 +67,52 @@ POSITION_TABLE = tuple(
 DEFAULT_WEIGHTS = {
     "mobility": 2.5,    # 机动性：双方可走格数之差（亚马逊棋最核心的优势）
     "territory": 0.5,   # 领地：8 方向紧邻空格数之差
-    "position": 0.5,    # 位置：中心/边角权值表（后期中心会被箭头占据，权重不宜高）
+    "position": 0.5,    # 位置：位置权值表（后期中心会被箭头占据，权重不宜高）
     "pressure": 3.0,    # 压迫：对手可走格数很低时额外加分（鼓励围死对手）
     "space": 2.0,       # 空间：棋子所在空区域的连通块大小（长期活动空间）
 }
 
 
 def _mobility_pair(board) -> tuple:
-    """一次遍历同时算出 (白方 mobility, 黑方 mobility)。"""
+    """一次遍历同时算出 (白方 mobility, 黑方 mobility)。
+
+    用预计算射线直接扫棋盘：每个方向走到第一个非空格就停，
+    与 rule.piece_targets 的结果完全一致，但少了函数调用和边界判断。
+    """
     white = 0
     black = 0
     for i, value in enumerate(board):
-        if value == WHITE or value == BLACK:
-            n = len(piece_targets(board, i // BOARD_SIZE, i % BOARD_SIZE))
-            if value == WHITE:
-                white += n
-            else:
-                black += n
+        if value != WHITE and value != BLACK:
+            continue
+        n = 0
+        for ray in _RAYS[i]:
+            for j in ray:
+                if board[j] != EMPTY:
+                    break
+                n += 1
+        if value == WHITE:
+            white += n
+        else:
+            black += n
     return white, black
+
+
+def _territory_pair(board) -> tuple:
+    """一次遍历同时算出 (黑方领地, 白方领地)，与 rule.territory 等价。"""
+    black = 0
+    white = 0
+    for i, value in enumerate(board):
+        if value != WHITE and value != BLACK:
+            continue
+        n = 0
+        for j in _ADJ[i]:
+            if board[j] == EMPTY:
+                n += 1
+        if value == BLACK:
+            black += n
+        else:
+            white += n
+    return black, white
 
 
 def _position_score(board, color: int) -> int:
@@ -98,14 +156,10 @@ def _space_pair(board) -> tuple:
         while stack:
             j = stack.pop()
             cells.append(j)
-            r, c = divmod(j, BOARD_SIZE)
-            for dr, dc in _NEIGHBORS:
-                nr, nc = r + dr, c + dc
-                if in_bounds(nr, nc):
-                    k = idx(nr, nc)
-                    if board[k] == EMPTY and not seen[k]:
-                        seen[k] = True
-                        stack.append(k)
+            for k in _ADJ[j]:
+                if board[k] == EMPTY and not seen[k]:
+                    seen[k] = True
+                    stack.append(k)
         size = len(cells)
         for j in cells:
             size_of[j] = size
@@ -115,12 +169,10 @@ def _space_pair(board) -> tuple:
     for i, value in enumerate(board):
         if value != WHITE and value != BLACK:
             continue
-        r, c = divmod(i, BOARD_SIZE)
         best = 0
-        for dr, dc in _NEIGHBORS:
-            nr, nc = r + dr, c + dc
-            if in_bounds(nr, nc):
-                best = max(best, size_of[idx(nr, nc)])
+        for j in _ADJ[i]:
+            if size_of[j] > best:
+                best = size_of[j]
         if value == WHITE:
             white_total += best
         else:
@@ -130,7 +182,8 @@ def _space_pair(board) -> tuple:
 
 def _white_perspective(board, weights: dict) -> float:
     """永远以白方视角计算一次得分（这样零和一致性自动成立）。"""
-    black_territory, white_territory = territory(board)
+    # 注：rule.territory 返回 (黑领地, 白领地)，这里用等价的 _territory_pair
+    black_territory, white_territory = _territory_pair(board)
     white_mobility, black_mobility = _mobility_pair(board)
     white_space, black_space = _space_pair(board)
 

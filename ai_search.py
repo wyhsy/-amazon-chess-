@@ -8,26 +8,27 @@
 实现要点：
 1. 走法用 piece_targets + shot_targets 分步生成，避免一次性构造数千个 Move；
 2. negamax 形式 + Alpha-Beta 剪枝，do_move / undo_move 就地回溯（不复制棋盘）；
-3. 叶子用 ai_eval.evaluate（正数对当前走棋方有利）；
+3. 叶子用估值函数（正数对当前走棋方有利）；
 4. 迭代加深：depth = 1, 2, ... 逐层加深，超时返回上一层已经算完的最优；
 5. 时间控制：每 512 个节点检查一次 perf_counter，超时抛 _Timeout；
-6. 走法排序 + 候选裁剪：根节点用静态估值排序，内部节点用中心度排序，
-   只展开前 candidate_limit 条。开局 2176 条走法，纯 Python 全宽 depth=2
-   约 400 万叶节点，3 秒内跑不完；选择性搜索是保证"单步 ≤3 秒"的必要工程手段。
+6. 根节点排序只算一次并在各层复用（M4 优化）：此前每加深一层都会把 2000+
+   条根走法重新静态估值一遍，开局 depth=2 有一半时间浪费在重复排序上；
+7. 内部节点走法排序 = 中心度 + 杀手走法 + 历史启发（M4 优化），
+   只用前 inner_limit / candidate_limit 条候选；
+8. 支持传入自定义权重（weights），供权重对比实验使用。
 
 性能基线（本机 Python 3.11，标准开局，粗略值）：
-    depth=1（完整排序 2176 条）：约 0.3~0.8 秒
-    depth=2 + candidate_limit=32：约 1~3 秒
-不同机器会有差异；实际数字记录在 docs/meeting/ 的性能记录里。
+    见 docs/experiments.md 的实测表。
 """
 
 from __future__ import annotations
 
+import heapq
 import time
 
 from board import BLACK, BOARD_SIZE, EMPTY, WHITE, idx
 from rule import Move, do_move, piece_targets, shot_targets, undo_move
-from ai_eval import evaluate
+from ai_eval import Evaluator, evaluate
 
 #: 胜负分（远大于估值函数的量级）
 MATE = 1_000_000
@@ -42,7 +43,8 @@ DIFFICULTY_SETTINGS = {
     "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
     # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
     # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
-    "hard": {"depth": 2, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
+    # 优化后标准开局 depth=2 全宽搜索约 4.2 s；5 s 上限同时保留余量并满足 ≤5 s 要求。
+    "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 160, "inner_limit": 96},
 }
 
 #: 最近一次 search 的统计（调试 / 性能基线用，不属于接口契约）
@@ -99,11 +101,12 @@ def _iter_moves(board, color: int):
                 yield Move(src, dst, arrow)
 
 
-def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict):
+def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict,
+                         eval_fn):
     """根节点排序：对每条走法做一次静态估值，按"对我方有利"降序。
 
-   这是 depth=1 的主要成本（开局约 2176 次 evaluate），也是迭代加深的第一层；
-    后续层直接复用这个顺序，不再重复排序。
+    这是 depth=1 的主要成本（开局约 2176 次 evaluate），也是迭代加深的第一层；
+    后续层直接复用这个顺序（M4 优化：以前每层都会重复调用本函数）。
     超时则提前结束，返回已经评估过的部分（至少保证有走法），并标记 state["truncated"]。
     """
     scored = []
@@ -113,7 +116,7 @@ def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict):
             break
         old = do_move(board, move, color)
         try:
-            score = evaluate(board, color)
+            score = eval_fn(board, color)
         finally:
             undo_move(board, move, color, old)
         scored.append((score, move))
@@ -121,9 +124,47 @@ def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict):
     return scored
 
 
+def _record_killer(ctx: dict, ply: int, move: Move) -> None:
+    """记录一层内的两个杀手走法（产生 beta 截断的走法）。"""
+    killers = ctx["killers"]
+    while len(killers) <= ply:
+        killers.append([])
+    bucket = killers[ply]
+    if move in bucket:
+        return
+    bucket.insert(0, move)
+    del bucket[2:]
+
+
+def _order_internal(moves: list, ply: int, ctx: dict, limit):
+    """内部节点排序并裁剪：中心度 + 杀手走法 + 历史启发。
+
+    返回按优先级降序的前 limit 条（limit 为 None 时返回完整排序）。
+    """
+    killers = ctx["killers"]
+    killer_bucket = killers[ply] if ply < len(killers) else ()
+    history = ctx["history"]
+
+    def key(move: Move):
+        score = _move_order_score(move)
+        if killer_bucket:
+            if move == killer_bucket[0]:
+                score += 1_000_000
+            elif len(killer_bucket) > 1 and move == killer_bucket[1]:
+                score += 500_000
+        score += history.get(move, 0)
+        return score
+
+    if limit is not None and len(moves) > limit:
+        return heapq.nlargest(limit, moves, key=key)
+    moves.sort(key=key, reverse=True)
+    return moves
+
+
 def _negamax(board, color: int, depth: int, alpha: int, beta: int,
              deadline, ply: int, counter: list,
-             candidate_limit: int | None, inner_limit: int | None) -> int:
+             candidate_limit: int | None, inner_limit: int | None,
+             eval_fn, ctx: dict) -> int:
     """negamax：返回当前走棋方 color 视角的分数。"""
     counter[0] += 1
     if deadline is not None and (counter[0] & 511) == 0 and time.perf_counter() >= deadline:
@@ -136,12 +177,10 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
     if depth <= 0:
         # +TEMPO：当前走棋方还有下一步可走，给一个固定小奖励，
         # 避免 depth=1/3 的叶子总是"轮到对手"导致先手/后手系统性偏差。
-        return evaluate(board, color) + TEMPO
+        return eval_fn(board, color) + TEMPO
 
-    moves.sort(key=_move_order_score, reverse=True)
     limit = inner_limit if inner_limit else candidate_limit
-    if limit:
-        moves = moves[:limit]
+    moves = _order_internal(moves, ply, ctx, limit)
 
     best = -INF
     for move in moves:
@@ -150,6 +189,7 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
             score = -_negamax(
                 board, _other(color), depth - 1, -beta, -alpha,
                 deadline, ply + 1, counter, candidate_limit, inner_limit,
+                eval_fn, ctx,
             )
         finally:
             undo_move(board, move, color, old)
@@ -158,30 +198,28 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
         if best > alpha:
             alpha = best
         if alpha >= beta:
+            # 这条走法让对手无法接受，记录下来供同类节点优先尝试
+            _record_killer(ctx, ply, move)
+            ctx["history"][move] = ctx["history"].get(move, 0) + depth * depth
             break
     return best
 
 
-def _search_root(board, color: int, depth: int, deadline,
-                 candidate_limit: int | None, inner_limit: int | None,
-                 counter: list):
+def _search_root(board, color: int, depth: int, deadline, candidate_limit: int | None,
+                 inner_limit: int | None, counter: list, scored: list,
+                 eval_fn, ctx: dict):
     """搜索根节点，返回 (最优走法, 是否完整完成)。
 
-    超时导致排序/根循环提前结束时，第二个返回值为 False；search 只把完整
+    scored 是已经按静态估值降序排好的 [(score, move), ...]（由 search 算一次、
+    各层复用）。depth<=1 时直接返回静态最优。
+    超时导致根循环提前结束时，第二个返回值为 False；search 只把完整
     完成的层记为已完成深度，避免 last_stats 把"部分搜索"误报成完整搜索。
     """
-    moves = list(_iter_moves(board, color))
-    if not moves:
-        return None, True
-
-    state = {"truncated": False}
-    scored = _order_moves_by_eval(board, color, moves, deadline, state)
     if not scored:
-        # 时间已经用完：退回任意一条合法走法（绝不返回 None / 非法走法）
-        return moves[0], False
+        return None, False
 
     if depth <= 1:
-        return scored[0][1], not state["truncated"]
+        return scored[0][1], True
 
     if candidate_limit:
         scored = scored[:candidate_limit]
@@ -190,24 +228,25 @@ def _search_root(board, color: int, depth: int, deadline,
     alpha = -INF
     for _, move in scored:
         if deadline is not None and time.perf_counter() >= deadline:
-            state["truncated"] = True
-            break
+            return best_move, False
         old = do_move(board, move, color)
         try:
             score = -_negamax(
                 board, _other(color), depth - 1, -INF, -alpha,
                 deadline, 1, counter, candidate_limit, inner_limit,
+                eval_fn, ctx,
             )
         finally:
             undo_move(board, move, color, old)
         if score > alpha:
             alpha = score
             best_move = move
-    return best_move, not state["truncated"]
+    return best_move, True
 
 
 def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
-           candidate_limit: int | None = 32, inner_limit: int | None = None):
+           candidate_limit: int | None = 32, inner_limit: int | None = None,
+           weights: dict | None = None):
     """返回该方最佳走法；无棋可走返回 None。
 
     参数：
@@ -217,7 +256,8 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         time_limit      思考时间上限（秒），None 表示不限时
         candidate_limit 根节点最多展开的候选走法数；默认 32
         inner_limit     内部节点最多展开的候选走法数；None 表示沿用 candidate_limit
-                        （根多留、内部收窄，是 depth=3 能在 8 秒内跑完的关键）
+        weights         可选：覆盖估值权重（与 Evaluator 的参数一致），
+                        用于权重对比实验；None 时使用默认权重
 
     超时保证：即使 time_limit 很小，也返回一条合法走法（不会返回 None、
     不会崩溃）；只有真正无路可走时才返回 None。
@@ -225,12 +265,10 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
     started = time.perf_counter()
     deadline = None if time_limit is None else started + max(0.0, float(time_limit))
 
-    # 先拿一条合法走法做保底（也顺便判断是否无路可走）
-    fallback = None
-    for move in _iter_moves(board, color):
-        fallback = move
-        break
-    if fallback is None:
+    eval_fn = Evaluator(weights).evaluate if weights else evaluate
+
+    moves = list(_iter_moves(board, color))
+    if not moves:
         last_stats.clear()
         last_stats.update({
             "depth": 0,
@@ -241,17 +279,38 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         })
         return None
 
-    best = fallback
-    completed_depth = 0
-    counter = [0]
+    # 根节点静态排序只做一次，迭代加深各层共用（depth=1 的结果也来自这里）。
+    state = {"truncated": False}
+    scored = _order_moves_by_eval(board, color, moves, deadline, state, eval_fn)
+    if not scored:
+        # 时间已经用完：退回任意一条合法走法（绝不返回 None / 非法走法）
+        last_stats.clear()
+        last_stats.update({
+            "depth": 0,
+            "nodes": 0,
+            "elapsed": time.perf_counter() - started,
+            "candidate_limit": candidate_limit,
+            "inner_limit": inner_limit,
+        })
+        return moves[0]
 
-    for d in range(1, max(1, int(depth)) + 1):
-        try:
-            candidate, finished = _search_root(
-                board, color, d, deadline, candidate_limit, inner_limit, counter
-            )
-        except _Timeout:
-            break
+    best = scored[0][1]
+    completed_depth = 1 if not state["truncated"] else 0
+    counter = [0]
+    max_depth = max(1, int(depth))
+    ctx = {"killers": [], "history": {}}
+
+    for d in range(1, max_depth + 1):
+        if d == 1:
+            candidate, finished = scored[0][1], not state["truncated"]
+        else:
+            try:
+                candidate, finished = _search_root(
+                    board, color, d, deadline, candidate_limit, inner_limit,
+                    counter, scored, eval_fn, ctx,
+                )
+            except _Timeout:
+                break
         if candidate is not None:
             # 第 1 层只要拿到走法就一定有保底；更深层只接受完整完成的结果，
             # 避免把"只搜了一半"的候选当成更强的一层。
@@ -259,6 +318,13 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
                 best = candidate
             if finished:
                 completed_depth = d
+                if d > 1:
+                    # 把本层最优走法挪到根排序最前，下一层搜索可以更早剪枝
+                    for i, item in enumerate(scored):
+                        if item[1] == candidate:
+                            if i:
+                                scored.insert(0, scored.pop(i))
+                            break
         if deadline is not None and time.perf_counter() >= deadline:
             break
 
