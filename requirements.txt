@@ -1,2 +1,3 @@
-# 运行期依赖（游戏本体）
-pygame>=2.5.0,<3.0
+# Use only one pygame implementation per environment.
+pygame>=2.5,<3; python_version < "3.14"
+pygame-ce>=2.5.7,<3; python_version >= "3.14"

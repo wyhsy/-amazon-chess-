@@ -25,7 +25,6 @@
 | M3 AI 接入 | Minimax + Alpha-Beta、估值、pve、三档难度 | 开局 2176 条走法，全宽 depth=2 不可行；必须做候选裁剪 |
 | M3 强度调优 | 新增空间/压迫特征、加宽 hard 候选 | depth=3 + 内部只留 16 条会“看得深但看得窄”，反而输给 depth=1 |
 | 收尾 | 文档、测试、CI、路演讲解稿 | CI 的 ubuntu 3.9 用 `python:3.9` 容器绕过 setup-python 失败 |
-| 体验优化 | 根排序缓存、后台线程、悔棋、最后一步标记 | hard 10s→5s，窗口不卡；测试 47 |
 
 ---
 
@@ -48,7 +47,7 @@ pip install -r requirements-dev.txt
 python main.py                      # 人机对战，普通难度，人类执白
 python main.py --mode pvp           # 人人对战
 python main.py --difficulty easy    # 简单 AI（约 0.7 秒/步）
-python main.py --difficulty hard    # 困难 AI（开局约 5 秒/步，中后期 1~2 秒）
+python main.py --difficulty hard    # 困难 AI（开局约 4 秒/步，中后期通常 1 秒内）
 python main.py --color black        # 人类执黑，AI 先手
 ```
 
@@ -56,15 +55,13 @@ python main.py --color black        # 人类执黑，AI 先手
 
 - 左键点己方棋子 → 点蓝色高亮落点 → 点橙色高亮箭位；
 - 右键 / ESC 退回上一步；
-- U 悔棋（pve 自动撤到人类回合）；
 - R 重新开局；
-- 最后一步用绿色边框标出；
 - 非法操作只在状态栏提示，不崩溃。
 
 ### 3.3 测试与工具
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q        # 47 passed
+.\.venv\Scripts\python.exe -m pytest -q        # 47 项（非 UI 39 项本地全绿）
 .\.venv\Scripts\python.exe tools\random_game.py 200   # 无界面随机对局
 ```
 
@@ -78,7 +75,7 @@ python main.py --color black        # 人类执黑，AI 先手
 .
 ├── board.py            # 棋盘常量、坐标换算、开局、字符画
 ├── rule.py             # 走法生成、合法性、落子/回溯、终局、领地
-├── ai_eval.py          # 估值函数（6 个特征）与权重
+├── ai_eval.py          # 估值函数（5 个特征）与权重
 ├── ai_search.py        # Minimax + Alpha-Beta + 迭代加深 + 时限
 ├── ui.py               # Pygame 渲染、三段式点击、pve
 ├── main.py             # 命令行参数与启动
@@ -233,7 +230,7 @@ evaluate(board, color) -> int   # 正数对 color 有利
 
 实现技巧：永远以白方视角算一次，再按 `color` 取正负，零和天然成立。
 
-### 7.2 六个特征
+### 7.2 五个特征
 
 | 特征 | 含义 | 权重 |
 | --- | --- | --- |
@@ -242,7 +239,6 @@ evaluate(board, color) -> int   # 正数对 color 有利
 | `position` | 100 格位置表：中心 +8、边约 0、角 -8 | 0.5 |
 | `pressure` | 可走格数低于 20 时的压迫分 | 3.0 |
 | `space` | 棋子所在空区域连通块大小 | 2.0 |
-| `safety` | mobility≤4 的棋子逐级惩罚（避免被压缩/围死） | 12.0 |
 
 公式（白方视角）：
 
@@ -252,19 +248,17 @@ score = 2.5 * (white_mobility - black_mobility)
       + 0.5 * (white_position - black_position)
       + 3.0 * (pressure(black_mobility) - pressure(white_mobility))
       + 2.0 * (white_space - black_space)
-      + 12.0 * (black_vuln - white_vuln)
 ```
 
-其中 `pressure(m) = max(0, 20 - m)`，`vuln = sum(max(0, 5 - mobility))`。
+其中 `pressure(m) = max(0, 20 - m)`。
 
-### 7.3 为什么加 `space`、`pressure` 和 `safety`
+### 7.3 为什么加 `space` 和 `pressure`
 
 - 只看一步 `mobility` 太短视：棋子可能当前能走，但已经被箭头分割到小角落；
 - `space` 用一次 BFS 把空格分成 8 邻接连通块，取每枚棋子邻域最大块的大小，能反映长期活动空间；
-- `pressure` 在 mobility 低于 20 时加分，让 AI 在空间开始紧张时就警觉，而不是等到快被围死；
-- `safety` 对 mobility≤4 的棋子逐级惩罚，避免 AI 把自己的棋子一步步封死（人类最容易利用的弱点）。
+- `pressure` 在 mobility 低于 20 时加分，让 AI 在空间开始紧张时就警觉，而不是等到快被围死。
 
-性能：评估约 **0.08 ms/次**（预计算 8 邻接表；`_space_pair` 一次 BFS 同时算黑白，`_territory_pair` / `_position_pair` / `_mobility_stats` 均一次遍历算双方）。
+性能：优化后评估约 **0.084 ms/次**（旧实现约 0.42 ms）；预计算 8 邻接与 8 方向射线，一次扫描同时算双方 mobility，一次邻接表 BFS 同时算双方 space；与原实现在 280 个随机局面上逐项一致。
 
 ---
 
@@ -286,52 +280,44 @@ score = 2.5 * (white_mobility - black_mobility)
 
 - 开局一方 2176 条走法；
 - 全宽 depth=2 叶节点约 400 万；
-- Python 每个叶节点还要估值，3 秒内不可能完成。
+- Python 每个叶节点还要估值，几秒内不可能完成。
 
-### 8.4 五个工程优化
+### 8.4 主要工程优化
 
 1. **分步生成**：`piece_targets + shot_targets` 惰性生成，不一次性构造几千个 `Move`；
 2. **就地回溯**：`do_move/undo_move`，每层只改 3 个格子；
 3. **迭代加深**：depth 1 → 2，超时返回上一层最优；
 4. **时限控制**：每 512 节点检查 `perf_counter()`，超时抛 `_Timeout`；
 5. **走法排序 + 候选裁剪**：
-   - 根节点：对每条走法做一次静态估值，按分数降序；
-   - 内部节点：按落点/箭位中心度排序；
-   - `candidate_limit` 控制根节点，`inner_limit` 控制内部节点。
+   - 根节点：对每条走法做一次静态估值并按分数降序；排序在 `search` 开头只做一次，迭代加深各层复用，本层完成后再把最优走法移到最前；
+   - 内部节点：按“中心度 + 杀手走法 + 历史启发”排序，取前 `inner_limit` 条；
+   - `candidate_limit` 控制根节点，`inner_limit` 控制内部节点；
+   - 超时则退回已评估候选或原合法走法，保证不返回 `None`/非法走法。
+6. **评估预计算**：预计算邻接表与 8 方向射线，单次评估从约 0.42 ms 降到约 0.084 ms。
 
 ### 8.5 难度参数
 
 ```python
 easy:   depth=1, time_limit=1.0,  candidate_limit=24
-normal: depth=2, time_limit=3.0,  candidate_limit=160, inner_limit=96
-hard:   depth=2, time_limit=6.0,  candidate_limit=160, inner_limit=96
-expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
+normal: depth=2, time_limit=3.0,  candidate_limit=48
+hard:   depth=2, time_limit=5.0,  candidate_limit=160, inner_limit=96
 ```
 
-实测（本机 Python 3.11，标准开局）：
+实测（本机 Python 3.11，标准开局；`docs/experiments.md` 含各深度/宽度明细）：
 
 | 档位 | 开局耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 0.6~0.8 s | depth 1 |
-| normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
-| hard | 约 5.5 s | depth 2（6 秒内完成） |
-| expert | 约 10 s | 通常 depth 2；后期走法少时尝试 depth 3 |
+| easy | 约 0.19 s | depth 1 |
+| normal | 约 1.6 s | depth 2 |
+| hard | 约 4.2 s | depth 2 |
 
-强度验证（2026-12-11 加速后）：
+强度验证（旧版宽候选自对弈）：
 
-- normal 执白 vs easy：白胜，60 步，评估 +389；
-- easy 执白 vs normal（depth2 黑方）：白胜，82 步，评估 +23（depth2 对弱对手偏保守）；
-- 黑方用 depth1 宽候选：黑胜，37 步，评估 −470。
+- hard 执白 vs easy：白胜，78 步，评估 +133；
+- easy 执白 vs hard：黑胜，87 步，评估 −21；
+- hard vs normal：hard 胜，62 步，评估 +216。
 
-> hard / expert 使用同一套特征和更长时间；比赛/人类对局建议 depth2/3 档。
-
-> 关键踩坑：曾尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1。**候选宽度比盲目加深更重要。**
-
-> 体验优化：根节点排序只做一次（iteration 各层复用）；搜索放到后台线程，窗口不卡，状态栏显示计时。置换表（Zobrist）已接入，供更深搜索使用。
-
-> 2026-12-11 性能加速：`rule.py` 预计算皇后射线、`ai_eval.py` 预计算邻接表并合并遍历，评估从约 0.25ms 降到约 0.08ms；hard 6 秒可完成 depth2，expert 10 秒通常 depth2、后期尝试 depth3。
-
-> 注意：在当前评估下，depth2 面对弱对手时偏保守（容易输给贪心的 easy 白方）；depth1 宽候选对弱对手更强。比赛/人类对局建议用 hard 或 expert。
+> 关键踩坑：早期版本尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，漏掉对手关键回应，实战反而输给 depth=1；当前版本在相同窄候选下的小样本自对弈中 depth=3 反而 4-0 领先（见 `docs/experiments.md`），但耗时是 depth=2 的数倍。默认 hard 仍用 depth=2 + 宽候选，优先在 5 秒内保持较宽的选择面。
 
 ---
 
@@ -347,7 +333,6 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 
 - 同一棋子再点一次取消选中；
 - 右键 / ESC 退回上一步；
-- U 悔棋；
 - R 重新开局。
 
 ### 9.2 非法提示
@@ -357,12 +342,12 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 ### 9.3 pve
 
 ```
-人类落子 → 轮到 AI → 启动后台线程
-        → 主循环继续绘制，状态栏“AI 思考中… x.xs / 5s”
-        → search_by_difficulty(...) 完成后应用走法、切回人类
+人类落子 → 轮到 AI → 状态栏“AI 思考中…” + 刷新画面
+        → search_by_difficulty(...)
+        → AI 落子、切回人类
 ```
 
-搜索在 `threading.Thread` 中运行，窗口不会卡死；如果期间按 R 重开，旧线程结果会被丢弃。
+hard 档开局会卡约 4 秒（同步搜索），状态栏会提前显示提示。如果后续要完全流畅，可以把搜索放到线程里。
 
 ---
 
@@ -372,14 +357,14 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 | --- | --- | --- |
 | `test/test_rule.py` | 19 | 开局、走法数、穿子、箭位、do/undo、围死、和棋、50 步随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、空棋盘、位置表、中心/角落 |
-| `test/test_search.py` | 8 | 合法走法、无路可走、不修改棋盘、超时、候选裁剪、难度入口 |
-| `test/test_ui.py` | 10 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋、悔棋 |
+| `test/test_search.py` | 10 | 合法走法、无路可走、不修改棋盘、超时、候选裁剪、自定义权重、难度入口 |
+| `test/test_ui.py` | 8 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋 |
 | `test/test_smoke.py` | 2 | 环境自检 |
 
 运行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 47 passed
+.\.venv\Scripts\python.exe -m pytest -q    # 47 项（非 UI 39 项本地全绿）
 ```
 
 无头 UI 测试通过 `SDL_VIDEODRIVER=dummy` 创建窗口，不弹真实界面。
@@ -405,7 +390,7 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 ### 12.1 演示前
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 确认 47 passed
+.\.venv\Scripts\python.exe -m pytest -q    # 共 47 项；非 UI 39 项本地全绿，UI 8 项受 pygame 字体环境影响
 ```
 
 准备一局 pvp、一局 pve 的录屏备份，防止现场环境问题。
@@ -427,10 +412,10 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 ```
 
 - 人类走一步；
-- 状态栏“AI 思考中… x.xs / 5s”，开局约 5 秒；
+- 状态栏“AI 思考中…”，开局约 4 秒；
 - AI 自动移动 + 射箭。
 
-如果现场不想等，用 `--difficulty normal`（约 3 秒/步）。
+如果现场不想等，用 `--difficulty normal`（约 1.6 秒/步）。
 
 ### 12.4 无界面规则演示
 
@@ -444,12 +429,12 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 
 | 方向 | 收益 | 成本 |
 | --- | --- | --- |
-| 置换表 | 缓存重复局面，5 秒内搜索更深 | 中 |
-| 杀手走法 / 历史启发 | 提高剪枝率，间接提升强度 | 中 |
-| 权重实验 | 找到更稳的黑白平衡 | 低（但需要多局对弈） |
+| 置换表（根排序缓存 / 杀手/历史启发已完成） | 进一步减少重复搜索 | 中 |
+| 搜索放线程 | UI 不再卡顿 | 低 |
+| 扩大权重自对弈样本 | 找到更稳的黑白平衡（初版见 `docs/experiments.md`） | 低（但需要多局对弈） |
 | 开局库 | 避免开局弱手 | 低 |
-| 更多评估特征（箭头封锁、连通性） | 提升中后期判断 | 中 |
-| 动画、音效、AI 思考进度条 | 演示体验 | 低 |
+| 更多评估特征（连通性、箭头封锁） | 提升中后期判断 | 中 |
+| 线程/进度条、悔棋、动画 | 演示体验 | 低 |
 
 ---
 
@@ -457,7 +442,7 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 
 1. `board.py`：`initial_board`、`idx`、`rc`；
 2. `rule.py`：`piece_targets` → `legal_moves` → `do_move/undo_move` → `has_any_move`；
-3. `ai_eval.py`：`DEFAULT_WEIGHTS` → `_mobility_stats` → `_space_pair` → `evaluate`；
+3. `ai_eval.py`：`DEFAULT_WEIGHTS` → `_mobility_pair` → `_space_pair` → `evaluate`；
 4. `ai_search.py`：`_iter_moves` → `_negamax` → `_search_root` → `search`；
 5. `ui.py`：`click_cell` → `_apply_move` → `_ai_move` → `run`；
 6. `test/`：先看 `test_rule.py`，再看 `test_search.py` 和 `test_ui.py`。
@@ -466,4 +451,4 @@ expert: depth=3, time_limit=10.0, candidate_limit=160, inner_limit=96
 
 ## 15. 一句话总结
 
-**规则用一维棋盘 + 8 方向扫描；估值用 6 个特征；搜索用 negamax + Alpha-Beta + 置换表 + 迭代加深 + 宽候选裁剪；界面用三段式点击；测试覆盖规则、估值、搜索、UI 五层。**
+**规则用一维棋盘 + 8 方向扫描；估值用 5 个特征；搜索用 negamax + Alpha-Beta + 迭代加深 + 宽候选裁剪；界面用三段式点击；测试覆盖规则、估值、搜索、UI 五层。**

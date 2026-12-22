@@ -16,6 +16,7 @@ pve 模式：
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 import threading
 import time
 
@@ -34,26 +35,27 @@ from rule import (
 )
 import ai_search
 
-CELL = 60
+CELL = 56
 MARGIN = 40
-STATUS_H = 40
+BG = "#112c2b"
+PANEL = "#193735"
+GOLD = "#efc078"
+INK = "#f7f3e5"
+MUTED = "#adc7bf"
+LEVELS = {"easy": "简单", "normal": "普通", "hard": "困难", "expert": "专家"}
 
-# 配色
-COLOR_BG = (30, 30, 34)
-COLOR_LIGHT = (238, 238, 210)
-COLOR_DARK = (118, 150, 86)
-COLOR_BLACK_PIECE = (32, 32, 36)
-COLOR_WHITE_PIECE = (250, 250, 250)
-COLOR_ARROW = (200, 60, 60)
-COLOR_SELECT = (255, 205, 0)
-COLOR_GRID = (70, 70, 76)
-COLOR_STATUS = (235, 235, 235)
 
-# 半透明提示层
-COLOR_MOVE_HINT = (70, 150, 255, 95)     # 可落点：蓝
-COLOR_DST_HINT = (80, 210, 120, 110)     # 已选落点：绿
-COLOR_ARROW_HINT = (255, 140, 60, 105)   # 可射箭位：橙
-COLOR_LAST_MOVE = (60, 220, 120)         # 最后一步标记：绿
+def load_font(size, bold=False):
+    from pathlib import Path
+    import os
+    win = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    for path in (win / ("msyhbd.ttc" if bold else "msyh.ttc"), win / "simhei.ttf",
+                 Path("/System/Library/Fonts/PingFang.ttc"),
+                 Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")):
+        if path.exists():
+            return pygame.font.Font(str(path), size)
+    return pygame.font.Font(None, size)
+
 
 RESULT_TEXT = {
     WHITE_WIN: "白方获胜",
@@ -96,22 +98,13 @@ class GameUI:
         self.ai_elapsed = 0.0
 
         pygame.init()
-        size = BOARD_SIZE * CELL + MARGIN * 2
-        self.screen = pygame.display.set_mode((size, size + STATUS_H))
-        pygame.display.set_caption("亚马逊棋 — 肆如破竹")
+        self.screen = pygame.display.set_mode((950, 640))
+        pygame.display.set_caption("亚马逊棋  |  Amazons")
         self.clock = pygame.time.Clock()
-        self.font = pygame.font.SysFont("microsoftyahei,simhei,arial", 18)
-        self.small_font = pygame.font.SysFont("microsoftyahei,simhei,arial", 14)
-
-        # 预创建半透明提示层，避免每帧重复创建 Surface
-        self._move_hint = pygame.Surface((CELL, CELL), pygame.SRCALPHA)
-        self._move_hint.fill(COLOR_MOVE_HINT)
-        self._dst_hint = pygame.Surface((CELL, CELL), pygame.SRCALPHA)
-        self._dst_hint.fill(COLOR_DST_HINT)
-        self._arrow_hint = pygame.Surface((CELL, CELL), pygame.SRCALPHA)
-        self._arrow_hint.fill(COLOR_ARROW_HINT)
-
-    # ------------------------------------------------------------------ 坐标换算
+        self.fonts = {k: load_font(k, k >= 20) for k in (13, 15, 17, 20, 28)}
+        self.options = [mode, human_color, difficulty]
+        self.stop_search = threading.Event()
+        self.confirm = False
 
     def cell_to_xy(self, r: int, c: int) -> tuple[int, int]:
         """棋盘坐标 -> 屏幕像素左上角。"""
@@ -129,6 +122,9 @@ class GameUI:
 
     def new_game(self) -> None:
         """重新开局（棋盘、回合、选中状态全部重置）。"""
+        self.stop_search.set()
+        self.confirm = False
+        self.mode, self.human_color, self.difficulty = self.options
         self.board = initial_board()
         self.turn = WHITE
         self.selected = None
@@ -164,6 +160,7 @@ class GameUI:
 
     def cancel_selection(self) -> None:
         """右键 / ESC：退回上一步。"""
+        self.confirm = False
         if self.pending_move is not None:
             self.pending_move = None
             self.arrow_targets = []
@@ -211,13 +208,15 @@ class GameUI:
 
     def undo(self) -> None:
         """悔棋：pvp 撤一步；pve 一直撤到人类回合。"""
-        if self.ai_thinking:
-            self.message = "AI 思考中，稍后再悔棋"
-            return
-        if not self.history:
+        if not self.history or (self.mode == "pve" and
+                                not any(h[1] == self.human_color for h in self.history)):
             self.message = "没有可悔的棋"
             return
 
+        self.stop_search.set()
+        self.ai_thread = None
+        self.ai_thinking = False
+        self.ai_result = None
         while self.history:
             board, turn, game_over, result, last_move = self.history.pop()
             self.board = board
@@ -279,6 +278,21 @@ class GameUI:
             self.message = "请选择己方棋子"
 
     def handle_click(self, pos: tuple[int, int]) -> None:
+        for rect, group, value, label in self.controls():
+            if rect.collidepoint(pos):
+                if group == "undo":
+                    self.confirm = False
+                    self.undo()
+                elif group == "start":
+                    if self.history and not self.confirm:
+                        self.confirm = True
+                    else:
+                        self.new_game()
+                elif group == 0 or self.options[0] == "pve":
+                    self.confirm = False
+                    self.options[group] = value
+                return
+        self.confirm = False
         cell = self.xy_to_cell(*pos)
         if cell is not None:
             self.click_cell(*cell)
@@ -300,24 +314,30 @@ class GameUI:
         board_snapshot = self.board[:]
         color = self.turn
         difficulty = self.difficulty
+        self.stop_search = token = threading.Event()
+        self.ai_result = future = Future()
 
         def worker() -> None:
             try:
                 result = ai_search.search_by_difficulty(
-                    board_snapshot, color, difficulty
+                    board_snapshot, color, difficulty, cancel=token
                 )
-            except Exception:
-                result = None
-            # 如果期间用户按 R 重开/悔棋，ai_thread 已变，丢弃旧结果
-            if self.ai_thread is threading.current_thread():
-                self.ai_result = result
+            except Exception as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
 
         self.ai_thread = threading.Thread(target=worker, daemon=True)
         self.ai_thread.start()
 
     def _finish_ai_move(self) -> None:
         """后台搜索结束：应用结果或判定 AI 无棋可走。"""
-        move = self.ai_result
+        failed = self.ai_result.exception() is not None
+        if failed:
+            from rule import legal_moves
+            move = next(iter(legal_moves(self.board, self.ai_color)), None)
+        else:
+            move = self.ai_result.result()
         color = self.ai_color
         self.ai_thinking = False
         self.ai_thread = None
@@ -331,6 +351,8 @@ class GameUI:
             return
 
         self._apply_move(move, color)
+        if failed and not self.game_over:
+            self.message = "搜索异常，已使用备用合法走法"
 
     def _ai_move(self) -> None:
         """同步搜索一步（测试/无 GUI 场景用）；GUI 主循环用后台线程。"""
@@ -357,106 +379,110 @@ class GameUI:
 
     # ------------------------------------------------------------------ 绘制
 
-    def draw_board(self) -> None:
-        for r in range(BOARD_SIZE):
-            for c in range(BOARD_SIZE):
-                x, y = self.cell_to_xy(r, c)
-                color = COLOR_LIGHT if (r + c) % 2 == 0 else COLOR_DARK
-                pygame.draw.rect(self.screen, color, (x, y, CELL, CELL))
+    def controls(self):
+        rows = [
+            (242, (("pve", "人机对战"), ("pvp", "双人对战"))),
+            (319, ((WHITE, "执白 · 先手"), (BLACK, "执黑 · 后手"))),
+            (396, tuple(LEVELS.items())),
+        ]
+        for group, (y, items) in enumerate(rows):
+            step = 268 // len(items)
+            for i, (value, label) in enumerate(items):
+                yield pygame.Rect(664 + step*i, y, step-6, 38), group, value, label
+        yield pygame.Rect(664, 468, 262, 46), "start", None, "确认重新开局" if self.confirm else "开始新对局"
+        yield pygame.Rect(664, 524, 262, 40), "undo", None, "悔棋    U"
 
-        # 网格线
-        end = MARGIN + BOARD_SIZE * CELL
-        for i in range(BOARD_SIZE + 1):
-            pos = MARGIN + i * CELL
-            pygame.draw.line(self.screen, COLOR_GRID, (pos, MARGIN), (pos, end), 1)
-            pygame.draw.line(self.screen, COLOR_GRID, (MARGIN, pos), (end, pos), 1)
-
-    def draw_coords(self) -> None:
-        """四周坐标标注（0~9）。"""
-        for i in range(BOARD_SIZE):
-            x, _ = self.cell_to_xy(0, i)
-            label = self.small_font.render(str(i), True, COLOR_STATUS)
-            self.screen.blit(label, (x + CELL // 2 - label.get_width() // 2, MARGIN - 20))
-
-            y = MARGIN + i * CELL
-            label = self.small_font.render(str(i), True, COLOR_STATUS)
-            self.screen.blit(label, (10, y + CELL // 2 - label.get_height() // 2))
-
-    def _blit_hint(self, cell: tuple, surface: pygame.Surface) -> None:
-        x, y = self.cell_to_xy(*cell)
-        self.screen.blit(surface, (x, y))
-
-    def draw_highlights(self) -> None:
-        if self.pending_move is not None:
-            self._blit_hint(self.pending_move[1], self._dst_hint)
-            for arrow in self.arrow_targets:
-                self._blit_hint(arrow, self._arrow_hint)
-        elif self.selected is not None:
-            for target in self.piece_targets:
-                self._blit_hint(target, self._move_hint)
-
-    def draw_pieces(self) -> None:
-        for r in range(BOARD_SIZE):
-            for c in range(BOARD_SIZE):
-                value = at(self.board, r, c)
-                if value == EMPTY:
-                    continue
-                x, y = self.cell_to_xy(r, c)
-                center = (x + CELL // 2, y + CELL // 2)
-                if value == ARROW:
-                    pygame.draw.circle(self.screen, COLOR_ARROW, center, CELL // 5)
-                else:
-                    fill = COLOR_BLACK_PIECE if value == BLACK else COLOR_WHITE_PIECE
-                    pygame.draw.circle(self.screen, fill, center, CELL // 2 - 8)
-                    pygame.draw.circle(self.screen, COLOR_GRID, center, CELL // 2 - 8, 2)
-
-    def draw_last_move(self) -> None:
-        """用绿色边框标出最后一步的落点和箭位。"""
-        if self.last_move is None:
-            return
-        for cell in (self.last_move.dst, self.last_move.arrow):
-            x, y = self.cell_to_xy(*cell)
-            pygame.draw.rect(
-                self.screen, COLOR_LAST_MOVE, (x + 3, y + 3, CELL - 6, CELL - 6), 2
-            )
-
-    def draw_selection(self) -> None:
-        if self.selected is not None:
-            r, c = self.selected
-            x, y = self.cell_to_xy(r, c)
-            pygame.draw.rect(self.screen, COLOR_SELECT, (x, y, CELL, CELL), 4)
-
-    def draw_status(self) -> None:
-        if self.game_over:
-            text = f"对局结束：{RESULT_TEXT.get(self.result, '')} | R 再来一局 | U 悔棋"
-        elif self.ai_thinking:
-            limit = ai_search.DIFFICULTY_SETTINGS.get(self.difficulty, {}).get("time_limit")
-            if limit:
-                text = f"AI 思考中… {self.ai_elapsed:.1f}s / {limit:.0f}s"
-            else:
-                text = f"AI 思考中… {self.ai_elapsed:.1f}s"
+    def text(self, msg, x, y, size=15, color=INK, center=False):
+        surf = self.fonts[size].render(msg, True, color)
+        if surf.get_width() > 264:
+            surf = pygame.transform.smoothscale(surf, (264, int(264*surf.get_height()/surf.get_width())))
+        rect = surf.get_rect()
+        if center:
+            rect.center = x, y
         else:
-            side = "白方" if self.turn == WHITE else "黑方"
-            text = f"{side}走棋 | {self.mode} | {self.difficulty} | U 悔棋"
-            if self.message:
-                text = f"{text} | {self.message}"
+            rect.midleft = x, y
+        self.screen.blit(surf, rect)
 
-        if len(text) > 36:
-            text = text[:35] + "…"
-        surface = self.font.render(text, True, COLOR_STATUS)
-        self.screen.blit(surface, (MARGIN, MARGIN + BOARD_SIZE * CELL + 10))
+    def draw_board(self):
+        draw = pygame.draw
+        draw.rect(self.screen, "#76938a", (35,35,570,570), 1, 6)
+        for i in range(10):
+            z = MARGIN + i*CELL + CELL//2
+            for edge in (19,621):
+                self.text(chr(65+i), z, edge, 13, MUTED, True)
+                self.text(str(10-i), edge, z, 13, MUTED, True)
+        hover = self.xy_to_cell(*pygame.mouse.get_pos())
+        for i, value in enumerate(self.board):
+            cell = r,c = divmod(i, 10)
+            x,y = self.cell_to_xy(r,c)
+            box = pygame.Rect(x,y,CELL,CELL)
+            pos = u,v = box.center
+            tile = "#ede5ce" if (r+c)%2 == 0 else "#83a99b"
+            if self.last_move and cell in (self.last_move.src, self.last_move.dst, self.last_move.arrow):
+                tile = "#d2bc79"
+            if self.pending_move and cell == self.pending_move[1]:
+                value = self.turn
+            if self.pending_move and cell == self.pending_move[0]:
+                value = EMPTY
+            if cell == self.selected or (self.pending_move and cell == self.pending_move[1]):
+                tile = GOLD
+            draw.rect(self.screen, tile, box)
+            if value == ARROW:
+                draw.circle(self.screen, "#9d4936", pos, 14)
+                for sign in (-1,1):
+                    draw.line(self.screen, INK, (u-5,v-5*sign),(u+5,v+5*sign),3)
+            elif value != EMPTY:
+                light = value == WHITE
+                draw.circle(self.screen, "#526d63", (u,v+2), 22)
+                draw.circle(self.screen, "#263d39", pos, 22)
+                draw.circle(self.screen, "#fffdf4" if light else "#142d2c",pos,20)
+                mark = "#41665d" if light else GOLD
+                draw.circle(self.screen, mark, pos, 17, 1)
+                draw.polygon(self.screen, mark, [(u+a,v+b) for a,b in
+                    [(-10,-6),(-5,-1),(0,-9),(5,-1),(10,-6),(7,5),(-7,5)]])
+                draw.line(self.screen, mark,(u-7,v+8),(u+7,v+8),2)
+            elif cell in (self.arrow_targets if self.pending_move else self.piece_targets):
+                draw.circle(self.screen, "#b04827" if self.pending_move else "#216383", pos, 8, 3 if self.pending_move else 0)
+            if cell == hover and self._is_human_turn():
+                draw.rect(self.screen, "#35665c", box, 2)
 
-    def _render(self) -> None:
-        self.screen.fill(COLOR_BG)
+    def draw_status(self):
+        draw = pygame.draw
+        draw.rect(self.screen, PANEL, (640,0,310,640))
+        self.text("亚马逊棋",664,40,28)
+        self.text("AMAZONS",849,45,15,GOLD)
+        draw.line(self.screen, "#395956", (664,75),(926,75))
+        side = "白方" if self.turn == WHITE else "黑方"
+        title = RESULT_TEXT[self.result] if self.game_over else side + "回合"
+        self.text(title,664,104,20,GOLD)
+        self.text(f"第 {len(self.history)+1} 手",848,104,15,MUTED)
+        info = "双人对战" if self.mode == "pvp" else "人机 · "+LEVELS[self.difficulty]+(" · 你执白" if self.human_color == WHITE else " · 你执黑")
+        self.text(info,664,135,15,MUTED)
+        tip = self.message or "选择一枚"+side+"棋子"
+        if self.ai_thinking:
+            tip = f"AI 思考中   {self.ai_elapsed:.1f} 秒"
+        self.text(tip,664,167,17)
+        draw.line(self.screen, "#395956", (664,195),(926,195))
+        for label,y in (("对战模式",221),("选择执子",298),("AI 难度",375)):
+            self.text(label,664,y,15,MUTED)
+        for rect,group,value,label in self.controls():
+            disabled = group in (1,2) and self.options[0]=="pvp"
+            active = isinstance(group,int) and self.options[group] == value and not disabled
+            fill = GOLD if group=="start" else "#b2ded0" if active else "#294b48"
+            if not disabled and rect.collidepoint(pygame.mouse.get_pos()):
+                fill = "#fae1ad" if active or group=="start" else "#40655f"
+            draw.rect(self.screen,fill,rect,border_radius=7)
+            color = BG if active or group=="start" else "#79938b" if disabled else INK
+            self.text(label,*rect.center,17 if group=="start" else 15,color,True)
+        if self.options != [self.mode,self.human_color,self.difficulty]:
+            self.text("设置将在新对局生效",795,451,13,GOLD,True)
+        self.text("选棋 → 移动 → 射箭",795,591,15,INK,True)
+        self.text("右键 / Esc 取消     ·     R 重新开局",795,616,13,MUTED,True)
+
+    def _render(self):
+        self.screen.fill(BG)
         self.draw_board()
-        self.draw_coords()
-        self.draw_highlights()
-        self.draw_pieces()
-        self.draw_last_move()
-        self.draw_selection()
         self.draw_status()
-
-    # ------------------------------------------------------------------ 主循环
 
     def run(self) -> None:
         """进入主循环，阻塞直到窗口关闭。"""
@@ -484,15 +510,14 @@ class GameUI:
                     self._start_ai_move()
                 elif self.ai_thinking:
                     self.ai_elapsed = time.perf_counter() - self.ai_started
-                    if (self.ai_result is not None
-                            or (self.ai_thread is not None
-                                and not self.ai_thread.is_alive())):
+                    if self.ai_result.done():
                         self._finish_ai_move()
 
             self._render()
             pygame.display.flip()
             self.clock.tick(60)
 
+        self.stop_search.set()
         pygame.quit()
 
 
