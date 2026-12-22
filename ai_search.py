@@ -10,7 +10,7 @@
 2. negamax 形式 + Alpha-Beta 剪枝，do_move / undo_move 就地回溯（不复制棋盘）；
 3. 叶子用估值函数（正数对当前走棋方有利）；
 4. 迭代加深：depth = 1, 2, ... 逐层加深，超时返回上一层已经算完的最优；
-5. 时间控制：每 512 个节点检查一次 perf_counter，超时抛 _Timeout；
+5. 时间控制：每个节点检查一次 perf_counter，超时抛 _Timeout；
 6. 根节点排序只算一次并在各层复用（M4 优化）：此前每加深一层都会把 2000+
    条根走法重新静态估值一遍，开局 depth=2 有一半时间浪费在重复排序上；
 7. 内部节点走法排序 = 中心度 + 杀手走法 + 历史启发（M4 优化），
@@ -27,7 +27,7 @@ import heapq
 import time
 
 from board import BLACK, BOARD_SIZE, EMPTY, WHITE, idx
-from rule import Move, do_move, piece_targets, shot_targets, undo_move
+from rule import has_any_move, Move, do_move, piece_targets, shot_targets, undo_move
 from ai_eval import Evaluator, evaluate
 
 #: 胜负分（远大于估值函数的量级）
@@ -44,6 +44,7 @@ DIFFICULTY_SETTINGS = {
     # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
     # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
     # 优化后标准开局 depth=2 全宽搜索约 4.2 s；5 s 上限同时保留余量并满足 ≤5 s 要求。
+    "expert": {"depth": 3, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
     "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 160, "inner_limit": 96},
 }
 
@@ -111,6 +112,9 @@ def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict,
     """
     scored = []
     for i, move in enumerate(moves):
+        if state["cancel"] is not None and state["cancel"].is_set():
+            state["truncated"] = True
+            break
         if deadline is not None and (i & 63) == 0 and time.perf_counter() >= deadline:
             state["truncated"] = True
             break
@@ -167,21 +171,41 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
              eval_fn, ctx: dict) -> int:
     """negamax：返回当前走棋方 color 视角的分数。"""
     counter[0] += 1
-    if deadline is not None and (counter[0] & 511) == 0 and time.perf_counter() >= deadline:
+    if deadline is not None and time.perf_counter() >= deadline:
         raise _Timeout
 
-    moves = list(_iter_moves(board, color))
-    if not moves:
-        # 当前方无路可走 = 当前方输；ply 越大越晚输，分数越高
-        return -MATE + ply
+    if ctx["cancel"] is not None and ctx["cancel"].is_set():
+        raise _Timeout
+    mine = has_any_move(board, color)
+    theirs = has_any_move(board, _other(color))
+    if not mine:
+        return -MATE + ply if theirs else 0
+    if not theirs:
+        return MATE - ply
     if depth <= 0:
-        # +TEMPO：当前走棋方还有下一步可走，给一个固定小奖励，
-        # 避免 depth=1/3 的叶子总是"轮到对手"导致先手/后手系统性偏差。
         return eval_fn(board, color) + TEMPO
 
+    # Per-search transposition table. Exact board keys avoid hash collisions
+    # and keep simultaneous searches with different weights independent.
+    key = (bytes(board), color)
+    entry = ctx["tt"].get(key)
+    if entry and entry[0] >= depth:
+        _, value, bound, _ = entry
+        if bound == "exact" or (bound == "lower" and value >= beta) or (
+                bound == "upper" and value <= alpha):
+            return value
+    start_alpha = alpha
+    moves = list(_iter_moves(board, color))
+    if entry:
+        moves.remove(entry[3])
+    best_move = None
     limit = inner_limit if inner_limit else candidate_limit
     moves = _order_internal(moves, ply, ctx, limit)
 
+    if entry:
+        moves.insert(0, entry[3])
+        if limit:
+            moves = moves[:limit]
     best = -INF
     for move in moves:
         old = do_move(board, move, color)
@@ -195,6 +219,7 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
             undo_move(board, move, color, old)
         if score > best:
             best = score
+            best_move = move
         if best > alpha:
             alpha = best
         if alpha >= beta:
@@ -202,6 +227,9 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
             _record_killer(ctx, ply, move)
             ctx["history"][move] = ctx["history"].get(move, 0) + depth * depth
             break
+    if len(ctx["tt"]) < 200000:
+        bound = "upper" if best <= start_alpha else "lower" if best >= beta else "exact"
+        ctx["tt"][key] = (depth, best, bound, best_move)
     return best
 
 
@@ -246,7 +274,7 @@ def _search_root(board, color: int, depth: int, deadline, candidate_limit: int |
 
 def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
            candidate_limit: int | None = 32, inner_limit: int | None = None,
-           weights: dict | None = None):
+           weights: dict | None = None, cancel=None):
     """返回该方最佳走法；无棋可走返回 None。
 
     参数：
@@ -280,7 +308,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         return None
 
     # 根节点静态排序只做一次，迭代加深各层共用（depth=1 的结果也来自这里）。
-    state = {"truncated": False}
+    state = {"truncated": False, "cancel": cancel}
     scored = _order_moves_by_eval(board, color, moves, deadline, state, eval_fn)
     if not scored:
         # 时间已经用完：退回任意一条合法走法（绝不返回 None / 非法走法）
@@ -298,7 +326,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
     completed_depth = 1 if not state["truncated"] else 0
     counter = [0]
     max_depth = max(1, int(depth))
-    ctx = {"killers": [], "history": {}}
+    ctx = {"killers": [], "history": {}, "tt": {}, "cancel": cancel}
 
     for d in range(1, max_depth + 1):
         if d == 1:
@@ -339,7 +367,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
     return best
 
 
-def search_by_difficulty(board, color: int, difficulty: str = "normal"):
+def search_by_difficulty(board, color: int, difficulty: str = "normal", cancel=None):
     """按难度档位调用 search；ui.py 直接调这个函数即可。"""
     settings = DIFFICULTY_SETTINGS.get(difficulty, DIFFICULTY_SETTINGS["normal"])
-    return search(board, color, **settings)
+    return search(board, color, cancel=cancel, **settings)

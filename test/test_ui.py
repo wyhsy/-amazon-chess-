@@ -138,3 +138,39 @@ def test_pve_ai_replies_after_human_move():
 def test_xy_to_cell_outside_board(game):
     assert game.xy_to_cell(0, 0) is None
     assert game.xy_to_cell(40, 40) == (0, 0)
+
+
+def test_undo_restores_previous_position(game):
+    """pvp 走一步后悔棋，棋盘和回合完全恢复。"""
+    src = (0, 6)
+    dst, arrow = _first_move(game, src)
+    game.click_cell(*src)
+    game.click_cell(*dst)
+    game.click_cell(*arrow)
+    assert game.board.count(ARROW) == 1
+
+    game.undo()
+    assert game.board == initial_board()
+    assert game.turn == WHITE
+    assert game.last_move is None
+    assert game.history == []
+
+
+def test_pve_undo_returns_to_human_turn():
+    """pve 悔棋要撤到人类回合（人类一步 + AI 一步一起撤）。"""
+    ui = GameUI(mode="pve", human_color=WHITE, difficulty="easy")
+    try:
+        src = (0, 6)
+        dst, arrow = _first_move(ui, src)
+        ui.click_cell(*src)
+        ui.click_cell(*dst)
+        ui.click_cell(*arrow)
+        ui._ai_move()
+        assert ui.board.count(ARROW) == 2
+
+        ui.undo()
+        assert ui.turn == WHITE, "悔棋后应回到人类回合"
+        assert ui.board == initial_board()
+        assert ui.board.count(ARROW) == 0
+    finally:
+        pygame.quit()

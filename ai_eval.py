@@ -65,6 +65,7 @@ POSITION_TABLE = tuple(
 
 # 各项特征的权重（可以调；改动后记得跑 test/test_eval.py）
 DEFAULT_WEIGHTS = {
+    "safety": 12.0,
     "mobility": 2.5,    # 机动性：双方可走格数之差（亚马逊棋最核心的优势）
     "territory": 0.5,   # 领地：8 方向紧邻空格数之差
     "position": 0.5,    # 位置：位置权值表（后期中心会被箭头占据，权重不宜高）
@@ -79,6 +80,7 @@ def _mobility_pair(board) -> tuple:
     用预计算射线直接扫棋盘：每个方向走到第一个非空格就停，
     与 rule.piece_targets 的结果完全一致，但少了函数调用和边界判断。
     """
+    danger = 0
     white = 0
     black = 0
     for i, value in enumerate(board):
@@ -91,10 +93,12 @@ def _mobility_pair(board) -> tuple:
                     break
                 n += 1
         if value == WHITE:
+            danger -= max(0, 5-n)
             white += n
         else:
+            danger += max(0, 5-n)
             black += n
-    return white, black
+    return white, black, danger
 
 
 def _territory_pair(board) -> tuple:
@@ -184,10 +188,10 @@ def _white_perspective(board, weights: dict) -> float:
     """永远以白方视角计算一次得分（这样零和一致性自动成立）。"""
     # 注：rule.territory 返回 (黑领地, 白领地)，这里用等价的 _territory_pair
     black_territory, white_territory = _territory_pair(board)
-    white_mobility, black_mobility = _mobility_pair(board)
+    white_mobility, black_mobility, danger = _mobility_pair(board)
     white_space, black_space = _space_pair(board)
 
-    score = 0.0
+    score = weights["safety"] * danger
     score += weights["mobility"] * (white_mobility - black_mobility)
     score += weights["territory"] * (white_territory - black_territory)
     score += weights["position"] * (

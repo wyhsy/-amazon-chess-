@@ -2,24 +2,17 @@
 
 亚马逊棋人机博弈课程设计项目 | 肆如破竹小组
 
-## 项目简介
+## 合并版快速开始
 
-基于 Python + Pygame 的亚马逊棋（Amazon Chess）人机对战游戏：完整棋规、Minimax + Alpha-Beta AI、人人/人机两种模式、三档难度、47 个自动化测试。
+Windows 64 位压缩包解压后双击 AmazonChess.exe。源码运行请先进入含 main.py 的目录。Linux 建议安装 Noto Sans CJK，Windows 默认使用微软雅黑。
 
-## 技术栈
+默认人机普通档，白方先手。右侧可选择对战模式、执子和难度，点击「开始新对局」生效。已有走子时再按一次按钮确认。左键选棋、点蓝色落点、点橙色圆环射箭。右键或 Esc 撤销选择。U 悔棋，R 立即重开。AI 思考时也可悔棋或重开。
 
-- Python 3.9+
-- Pygame
-- Minimax + Alpha-Beta 剪枝
-- pytest + GitHub Actions
+![界面](docs/AmazonChess.png)
 
-## 快速开始
+### 源码启动
 
 ```powershell
-git clone https://github.com/wyhsy/-amazon-chess-.git
-cd "-amazon-chess-"
-git checkout dev
-
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # Windows PowerShell
 # source .venv/bin/activate         # macOS / Linux
@@ -33,30 +26,20 @@ python main.py                      # 人机对战，普通难度，人类执白
 python main.py --mode pvp           # 人人对战
 python main.py --difficulty easy    # 简单 AI（约 0.2~0.4 秒/步）
 python main.py --difficulty hard    # 困难 AI（开局约 4 秒/步，中后期通常 1 秒内）
+python main.py --difficulty expert  # 专家 AI
 python main.py --color black        # 人类执黑，AI 先手
 ```
-
-操作：
-
-- 左键点己方棋子 → 点蓝色高亮落点 → 点橙色高亮箭位；
-- 右键 / ESC 退回上一步；
-- R 重新开局；
-- 非法操作只在状态栏提示，不崩溃。
 
 测试与工具：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q          # 47 passed（Linux CI 全绿）
+.\.venv\Scripts\python.exe -m pytest -q          # 运行全部测试
 .\.venv\Scripts\python.exe tools\random_game.py 200
 .\.venv\Scripts\python.exe tools\benchmark.py timing       # 深度/宽度耗时表
 .\.venv\Scripts\python.exe tools\benchmark.py weight-timing # 权重耗时表
 .\.venv\Scripts\python.exe tools\benchmark.py weights --max-plies 120  # 权重强度表
 .\.venv\Scripts\python.exe tools\benchmark.py depths --max-plies 120   # 深度强度表
 ```
-
-> 本机 Windows 若出现 pygame `SysFont` 的 `TypeError: expected str, bytes or os.PathLike object, not int`，属于 pygame 2.5.2 读取注册表字体的环境问题，只影响 `test_ui.py` 的 8 项用例，不影响游戏运行与 AI 相关 39 项测试。
-
-> 一定要用 `.venv` 里的 Python。直接用系统 Python 会报 `ModuleNotFoundError: No module named 'pygame'`。
 
 ## 目录结构
 
@@ -65,15 +48,16 @@ python main.py --color black        # 人类执黑，AI 先手
 ├── main.py              # 入口：命令行参数 + 启动界面
 ├── board.py             # 棋盘常量、坐标换算、开局、字符画
 ├── rule.py              # 走法生成、合法性、落子/回溯、终局、领地
-├── ai_eval.py           # 估值函数（5 个特征）与权重
+├── ai_eval.py           # 估值函数（6 个特征）与权重
 ├── ai_search.py         # Minimax + Alpha-Beta + 迭代加深 + 时限
 ├── ui.py                # Pygame 渲染、三段式点击、pve
 ├── test/
 │   ├── test_rule.py     # 19 条：规则、边界、终局、随机对局
 │   ├── test_eval.py     # 8 条：零和、纯函数、位置表
 │   ├── test_search.py   # 10 条：合法走法、超时、权重、难度入口
-│   ├── test_ui.py       # 8 条：无头点击状态机、pve
+│   ├── test_ui.py       # 10 条：无头点击状态机、pve
 │   └── test_smoke.py    # 2 条：环境自检
+├── tools/selfplay.py    # 自对弈
 ├── tools/random_game.py # 控制台随机对局（无界面规则演示）
 ├── tools/benchmark.py   # 深度/权重强度与耗时对比实验
 ├── docs/
@@ -119,48 +103,15 @@ python main.py --color black        # 人类执黑，AI 先手
 ## AI 设计概要
 
 - **搜索**：Minimax + Alpha-Beta；按“移动 + 射箭”拆分搜索层，配合走法排序提升剪枝效率。
-- **评估**：机动性、领地、位置权值、压迫分、空间连通性 5 个特征加权求和。
+- **评估**：机动性、领地、位置权值、压迫分、空间连通性、安全性 6 个特征加权求和。
 - **时限**：迭代加深 + `time_limit`；超时返回当前最优，绝不返回非法走法。
 - **难度**：
 
-| 档位 | 参数 | 开局耗时 |
+| 档位 | 搜索深度上限 | 目标时限 |
 | --- | --- | --- |
-| easy | depth=1，候选 24 | 约 0.2 s |
-| normal | depth=2，候选 48 | 约 1.6 s |
-| hard | depth=2，根 160 / 内部 96 | 约 4.2 s（中后期通常 1 秒内） |
+| easy | 1 | 1 秒 |
+| normal | 2 | 3 秒 |
+| hard | 2 | 5 秒 |
+| expert | 3 | 10 秒 |
 
-- **强度**：hard 双色胜 easy；hard 胜 normal（自对弈验证）。完整深度/权重对比见 `docs/experiments.md`。
-
-## 开发进度
-
-- [x] 仓库创建、协作规范（README / CONTRIBUTING / CI / 分支保护）
-- [x] 接口契约冻结（`docs/interface.md` v1.0 → v1.1）
-- [x] **M1 规则地基**：`board.py` + `rule.py` + 规则测试全绿
-- [x] **M2 可玩**：两段式交互、pvp 完整一局、胜负/重开、非法提示
-- [x] **M3 AI 接入**：Minimax + Alpha-Beta、pve 完整一局、三档难度
-- [x] **AI 强度调优**：空间/压迫特征、hard 宽候选（2026-12-08）
-- [x] **AI 速度优化**：评估函数约 5 倍提速、根排序复用、杀手/历史启发；hard 开局降到约 4 秒（2026-12-18）
-- [x] **M4 实验数据**：不同深度/宽度的耗时与强度、不同权重的耗时与强度对比（见 `docs/experiments.md`）
-- [ ] **M4 打磨**：报告定稿、演示彩排、README 截图/GIF
-
-里程碑验收标准见 `docs/plan.md`。
-
-## 文档索引
-
-| 文档 | 用途 |
-| --- | --- |
-| `docs/WALKTHROUGH.md` | **从零到有完整手册**（原理 + 代码 + 踩坑） |
-| `docs/experiments.md` | 深度/权重对比实验数据与复现命令 |
-| `docs/PROGRESS.md` | **进度对接**（队友先看这个） |
-| `docs/presentation.md` | 路演讲解稿 / 答辩 Q&A |
-| `docs/interface.md` | 接口契约：棋盘、Move、模块签名 |
-| `docs/plan.md` | 分工、里程碑、风险清单 |
-| `docs/setup.md` | 环境搭建与常用 Git 操作 |
-| `docs/meeting/` | 过程记录（M1/M2 验收、AI 强度调优） |
-| `CONTRIBUTING.md` | 协作流程、分支与提交规范 |
-
-## 环境要求
-
-- Python 3.9 或更高（CI 覆盖 3.9 / 3.11）
-- Windows / macOS / Linux
-- 依赖见 `requirements.txt`、`requirements-dev.txt`
+使用每次搜索独立的置换表、杀手走法与历史启发。旧版本实验结果保留在 docs/experiments.md，合并后未复测棋力。历史会议、计划和路演材料仅供参考。
