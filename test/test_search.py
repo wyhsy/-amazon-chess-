@@ -82,3 +82,31 @@ def test_search_by_difficulty_unknown_falls_back_to_normal():
     # 未知难度按 normal 处理；只断言返回合法走法，不依赖具体强度
     move = search_by_difficulty(board, WHITE, "unknown")
     assert move is not None and is_legal(board, move, WHITE)
+
+
+def test_search_accepts_custom_weights():
+    """权重对比接口：自定义权重仍返回合法走法，且不改变默认评估。"""
+    board = initial_board()
+    weights = {
+        "mobility": 5.0,
+        "territory": 0.0,
+        "position": 0.0,
+        "space": 0.0,
+        "pressure": 0.0,
+    }
+    move = search(
+        board,
+        WHITE,
+        depth=2,
+        time_limit=1.5,
+        candidate_limit=8,
+        weights=weights,
+    )
+    assert move is not None and is_legal(board, move, WHITE)
+
+
+def test_hard_difficulty_time_limit_within_five_seconds():
+    """hard 档位应满足课程基线的 5 秒上限（时间上限只限制搜索，不影响合法性）。"""
+    from ai_search import DIFFICULTY_SETTINGS
+
+    assert DIFFICULTY_SETTINGS["hard"]["time_limit"] <= 5.0

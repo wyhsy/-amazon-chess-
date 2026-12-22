@@ -41,6 +41,7 @@ def parse_args(argv=None):
         default="white",
         help="人类玩家执哪一方（白方先手）",
     )
+    parser.add_argument("--smoke-test", action="store_true", help="绘制一帧后退出")
     return parser.parse_args(argv)
 
 
@@ -49,6 +50,9 @@ def main(argv=None) -> None:
     human_color = WHITE if args.color == "white" else BLACK
 
     ui = GameUI(mode=args.mode, human_color=human_color, difficulty=args.difficulty)
+    if args.smoke_test:
+        import pygame
+        pygame.event.post(pygame.event.Event(pygame.QUIT))
     ui.run()
 
 
