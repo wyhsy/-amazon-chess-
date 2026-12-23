@@ -1,7 +1,7 @@
 """程序入口。
 
 契约（docs/interface.md 第 5 节）：
-    python main.py --mode pvp|pve --difficulty easy|normal|hard
+    python main.py --mode pvp|pve --difficulty easy|normal|hard|expert
 
 用法示例：
     python main.py                          # 默认：人机对战、普通难度、执白
