@@ -3,7 +3,7 @@
 > **这是全队最重要的文档。** `ui.py`、`ai_search.py`、`ai_eval.py` 都建立在 `board.py` / `rule.py` 的公开接口之上。
 > 任何人改动本文件描述的接口，都必须走第 6 节的变更流程。
 >
-> 状态：**已冻结 v1.2（2026-12-22，合并版接口同步）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 修正 `ai_eval` 依赖方向；v1.2 同步合并版新增的 `weights`/`cancel`/`expert`/UI 面板接口，作为全队编码的唯一契约。
+> 状态：**已冻结 v1.3（2026-12-24，难度参数重标定）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 修正 `ai_eval` 依赖方向；v1.2 同步合并版新增的 `weights`/`cancel`/`expert`/UI 面板接口；v1.3 更新 `DIFFICULTY_SETTINGS` 的根/内部候选宽度（多开局复测）。
 > 如需调整接口，走第 8 节的变更流程（由组长评估后统一同步给队友）。
 
 ---
@@ -151,8 +151,8 @@ def search(
     """
 
 DIFFICULTY_SETTINGS: dict[str, dict]   # easy / normal / hard / expert -> search 参数
-# 当前默认（2026-12-22 合并版）：easy(1,1s,24)、normal(2,3s,48)、
-# hard(2,5s,根160/内部96)、expert(3,10s,根160/内部96)；可用 tools/benchmark.py 复测。
+# 当前默认（2026-12-24）：easy(1,1s,24)、normal(2,3s,48)、hard(2,5s,根400/内部200)、
+# expert(2,10s,根1000/内部300)；多开局复测 hard 7-1 normal、expert 6-2 hard。
 
 def search_by_difficulty(
     board: Board, color: int, difficulty: str = "normal", cancel=None
@@ -226,3 +226,4 @@ def main() -> None:
 | **v1.0** | **2026-09-13** | **冻结 D1~D5：棋盘一维数组、`(row, col)` 坐标、`Move` namedtuple、双粒度走法生成、不可变 + 回溯两套 API；作为全队编码契约** | **@wyhsy** |
 | **v1.1** | **2026-10-25** | **允许 `ai_eval.py` → `rule`（依赖仍是 DAG）；补全 `do_move` 三元组返回值说明；清理第 3 节重复条目** | **@wyhsy** |
 | **v1.2** | **2026-12-22** | **合并版接口同步：`search` 新增 `weights`/`cancel`；`DIFFICULTY_SETTINGS` 增加 `expert`；UI 增加 `LEVELS`/`controls()`/后台 Future 取消；`main` 增加 `--smoke-test`** | **@wyhsy** |
+| **v1.3** | **2026-12-24** | **难度参数重标定：hard 改为根400/内部200、expert 改为根1000/内部300（仍 depth2）；多开局复测 hard 7-1 normal、expert 6-2 hard** | **@wyhsy** |

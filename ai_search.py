@@ -38,14 +38,17 @@ INF = 10**9
 TEMPO = 20
 
 #: 难度档位 -> search 参数（ui.py 用 search_by_difficulty 即可，不必自己映射）
+#: 2026-12-24 多开局复测（4 个随机 4 步开局 × 双色，每对 8 局）：
+#:   hard(根400/内部200) vs normal：7-1；expert(根1000/内部300) vs hard：6-2。
+#: 实验发现“宽度”比“窄而深”更有效：depth3 160/96 对 hard 400/200 只有 1-1，
+#: depth3 240/128 开局约 8.2s 且难以稳定压过更宽的 hard；因此采用“同深度 + 逐级加宽”：
+#:   easy 1/24 → normal 2/48 → hard 2/400/200 → expert 2/1000/300。
+#: 耗时实测（本机）：hard 开局约 1.5s，expert 开局约 3.4s，均远低于各自的 5s/10s 上限。
 DIFFICULTY_SETTINGS = {
     "easy": {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
     "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
-    # hard 用 depth=2 + 更宽的候选（96 条）。之前 depth=3 + 内部只留 16 条
-    # 会出现“看得深但看得窄”的选择性搜索盲区，实战反而输给 depth=1，故改回偶数深度。
-    # 优化后标准开局 depth=2 全宽搜索约 4.2 s；5 s 上限同时保留余量并满足 ≤5 s 要求。
-    "expert": {"depth": 3, "time_limit": 10.0, "candidate_limit": 160, "inner_limit": 96},
-    "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 160, "inner_limit": 96},
+    "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 400, "inner_limit": 200},
+    "expert": {"depth": 2, "time_limit": 10.0, "candidate_limit": 1000, "inner_limit": 300},
 }
 
 #: 最近一次 search 的统计（调试 / 性能基线用，不属于接口契约）

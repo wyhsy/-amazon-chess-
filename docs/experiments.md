@@ -85,3 +85,47 @@
 ```
 
 测试：非 UI 39 项在本地全部通过；UI 8 项在 Windows 本机受 pygame 2.5.2 `SysFont` 字体枚举异常影响（`TypeError: expected str, bytes or os.PathLike object, not int`），与本次 AI 改动无关；Linux CI 覆盖 UI 测试。
+
+## 8. 2026-12-24 难度重标定（多开局复测）
+
+之前第 2~6 节的实验只从**标准开局**跑双色各一局；单个开局的先手/后手偏差很大，不能单独用来判断难度层级。2026-12-24 改为：
+
+- 4 个随机 4 步开局（种子 1~4），每个开局双色互换各一局，每对 8 局；
+- 工具：`tools/difficulty_match.py --pair A B --openings 4`（直接读取 `DIFFICULTY_SETTINGS`）。
+
+### 候选筛选（对 normal 或 hard）
+
+| 候选配置 | 对手 | 战绩 | 结论 |
+| --- | --- | --- | --- |
+| hard 旧：d2 根160/内部96 | normal 48 | 6-2（4 开局） | 有优势但不够 |
+| d3 48/48 | normal 48 | 4-4（4 开局） | 窄而深不够 |
+| d3 64/48 | normal 48 | 5-3（4 开局） | 一般 |
+| d4 24/24 | normal 48 | 5-3（4 开局） | 一般 |
+| d3 128/64 | normal 48 | 3-1（2 开局） | 一般 |
+| d3 160/64 | normal 48 | 3-1（2 开局） | 一般 |
+| d2 300/160 | normal 48 | 2-2（2 开局） | 宽度还不够 |
+| **d2 根400/内部200** | **normal 48** | **7-1（4 开局）** | **选为 hard** |
+| expert 旧：d3 160/96 | hard 400/200 | 1-1（1 开局） | 不够 |
+| d3 200/128 | hard 400/200 | 1-1（1 开局） | 不够 |
+| **d2 根1000/内部300** | **hard 400/200** | **6-2（4 开局）** | **选为 expert** |
+| d2 2000/500 | hard 400/200 | 5-3（4 开局） | 不加宽反而没更好 |
+
+### 最终配置（2026-12-24）
+
+| 档位 | depth | 时限 | 根候选 | 内部候选 | 实测开局耗时 |
+| --- | --- | --- | --- | --- | --- |
+| easy | 1 | 1s | 24 | — | 0.13s |
+| normal | 2 | 3s | 48 | 48 | 0.25s |
+| hard | 2 | 5s | 400 | 200 | 1.45s |
+| expert | 2 | 10s | 1000 | 300 | 3.32s |
+
+结论：在当前实现/评估下，**宽度比“窄而深”更能提升实战强度**；depth3 宽候选在 10 秒内跑不完（d3 240/128 开局约 8.2s，且对更宽的 hard 不稳定），因此 hard/expert 采用“同深度 + 逐级加宽”，实测 5 秒/10 秒预算远未用满。
+
+复现：
+
+```powershell
+.\.venv\Scripts\python.exe tools\difficulty_match.py --pair normal hard --openings 4
+.\.venv\Scripts\python.exe tools\difficulty_match.py --pair hard expert --openings 4
+```
+
+层级结果：**easy < normal（5-3）、normal < hard（7-1）、hard < expert（6-2）**（每对 4 开局 × 双色 = 8 局）。
