@@ -39,6 +39,7 @@ python main.py --color black        # 人类执黑，AI 先手
 .\.venv\Scripts\python.exe tools\benchmark.py weight-timing # 权重耗时表
 .\.venv\Scripts\python.exe tools\benchmark.py weights --max-plies 120  # 权重强度表
 .\.venv\Scripts\python.exe tools\benchmark.py depths --max-plies 120   # 深度强度表
+.\.venv\Scripts\python.exe tools\difficulty_match.py --pair normal hard --openings 4  # 多开局难度验证
 ```
 
 ## 目录结构
@@ -107,20 +108,20 @@ python main.py --color black        # 人类执黑，AI 先手
 - **时限**：迭代加深 + `time_limit`；超时返回当前最优，绝不返回非法走法。
 - **难度**：
 
-| 档位 | 搜索深度上限 | 目标时限 |
-| --- | --- | --- |
-| easy | 1 | 1 秒 |
-| normal | 2 | 3 秒 |
-| hard | 2 | 5 秒 |
-| expert | 3 | 10 秒 |
+| 档位 | 搜索深度上限 | 目标时限 | 候选宽度（根/内部） |
+| --- | --- | --- | --- |
+| easy | 1 | 1 秒 | 24 |
+| normal | 2 | 3 秒 | 48 |
+| hard | 2 | 5 秒 | 400 / 200 |
+| expert | 2 | 10 秒 | 1000 / 300 |
 
-使用每次搜索独立的置换表、杀手走法与历史启发。旧版本实验结果保留在 docs/experiments.md，合并后未复测棋力。历史会议、计划和路演材料仅供参考。
+使用每次搜索独立的置换表、杀手走法与历史启发。2026-12-24 用多开局复测（4 个随机 4 步开局 × 双色，每对 8 局）：**hard 7-1 normal，expert 6-2 hard**；旧版本实验结果保留在 `docs/experiments.md`。历史会议、计划和路演材料仅供参考。
 
 ## 文档索引
 
 | 文档 | 用途 |
 | --- | --- |
-| `docs/interface.md` | 接口契约 v1.2（含合并版 `weights`/`cancel`/`expert`/UI 面板） |
+| `docs/interface.md` | 接口契约 v1.3（含合并版 `weights`/`cancel`/`expert`/UI 面板与难度参数） |
 | `docs/PROGRESS.md` | 当前进度对接（最新状态、运行、注意事项） |
 | `docs/experiments.md` | 深度/权重/耗时对比实验数据 |
 | `docs/WALKTHROUGH.md` | 从零到有手册（部分内容基于旧版，以代码为准） |
