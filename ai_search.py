@@ -39,16 +39,37 @@ TEMPO = 20
 
 #: 难度档位 -> search 参数（ui.py 用 search_by_difficulty 即可，不必自己映射）
 #: 2026-12-24 多开局复测（4 个随机 4 步开局 × 双色，每对 8 局）：
-#:   hard(根400/内部200) vs normal：7-1；expert(根1000/内部300) vs hard：6-2。
+#:   easy(仅位置权值) vs normal：normal 8-0；hard(根400/内部200) vs normal：7-1；
+#:   expert 的最终参数见下方（在 hard 基础上进一步加宽/加深）。
+#: easy 用轻量评估（只保留位置权值表，其余特征权重为 0），给新手明显更弱的对手；
 #: 实验发现“宽度”比“窄而深”更有效：depth3 160/96 对 hard 400/200 只有 1-1，
-#: depth3 240/128 开局约 8.2s 且难以稳定压过更宽的 hard；因此采用“同深度 + 逐级加宽”：
-#:   easy 1/24 → normal 2/48 → hard 2/400/200 → expert 2/1000/300。
+#: depth3 240/128 开局约 8.2s 且难以稳定压过更宽的 hard；因此 hard/expert 以加宽为主。
 #: 耗时实测（本机）：hard 开局约 1.5s，expert 开局约 3.4s，均远低于各自的 5s/10s 上限。
 DIFFICULTY_SETTINGS = {
-    "easy": {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
+    "easy": {
+        "depth": 1,
+        "time_limit": 1.0,
+        "candidate_limit": 24,
+        "weights": {
+            "safety": 0.0,
+            "mobility": 0.0,
+            "territory": 0.0,
+            "pressure": 0.0,
+            "space": 0.0,
+        },
+    },
     "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
     "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 400, "inner_limit": 200},
-    "expert": {"depth": 2, "time_limit": 10.0, "candidate_limit": 1000, "inner_limit": 300},
+    # expert：先完成宽 depth2（1000/300），再用剩余时间对前 32 个根候选做 depth3 精修
+    # （内部 64）。深度3全宽在 10s 内跑不完；窄而深的 depth3 也不如宽 depth2。
+    "expert": {
+        "depth": 3,
+        "time_limit": 10.0,
+        "candidate_limit": 1000,
+        "inner_limit": 300,
+        "deep_candidate_limit": 32,
+        "deep_inner_limit": 64,
+    },
 }
 
 #: 最近一次 search 的统计（调试 / 性能基线用，不属于接口契约）
@@ -277,7 +298,9 @@ def _search_root(board, color: int, depth: int, deadline, candidate_limit: int |
 
 def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
            candidate_limit: int | None = 32, inner_limit: int | None = None,
-           weights: dict | None = None, cancel=None):
+           weights: dict | None = None, cancel=None,
+           deep_candidate_limit: int | None = None,
+           deep_inner_limit: int | None = None):
     """返回该方最佳走法；无棋可走返回 None。
 
     参数：
@@ -289,6 +312,9 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         inner_limit     内部节点最多展开的候选走法数；None 表示沿用 candidate_limit
         weights         可选：覆盖估值权重（与 Evaluator 的参数一致），
                         用于权重对比实验；None 时使用默认权重
+        deep_candidate_limit  d>=3 时根节点候选上限（None 沿用 candidate_limit）；
+                              用于“宽 depth2 + 窄 depth3 精修”的 expert 档
+        deep_inner_limit      d>=3 时内部节点候选上限（None 沿用 inner_limit）
 
     超时保证：即使 time_limit 很小，也返回一条合法走法（不会返回 None、
     不会崩溃）；只有真正无路可走时才返回 None。
@@ -335,9 +361,16 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
         if d == 1:
             candidate, finished = scored[0][1], not state["truncated"]
         else:
+            root_limit = candidate_limit
+            node_inner = inner_limit
+            if d >= 3:
+                if deep_candidate_limit:
+                    root_limit = deep_candidate_limit
+                if deep_inner_limit:
+                    node_inner = deep_inner_limit
             try:
                 candidate, finished = _search_root(
-                    board, color, d, deadline, candidate_limit, inner_limit,
+                    board, color, d, deadline, root_limit, node_inner,
                     counter, scored, eval_fn, ctx,
                 )
             except _Timeout:

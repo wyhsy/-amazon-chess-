@@ -128,4 +128,36 @@
 .\.venv\Scripts\python.exe tools\difficulty_match.py --pair hard expert --openings 4
 ```
 
-层级结果：**easy < normal（5-3）、normal < hard（7-1）、hard < expert（6-2）**（每对 4 开局 × 双色 = 8 局）。
+层级结果（8.1 节追加调整后）：**normal 8-0 easy、hard 7-1 normal、expert 6-2 hard**（每对 4 开局 × 双色 = 8 局）。
+
+### 8.1 2026-12-24 追加：easy 简化 + expert 深度精修
+
+easy（target：更简单）：
+
+| easy 变体 | vs normal（4 开局 × 双色） | 结论 |
+| --- | --- | --- |
+| 原版（完整 6 特征） | 3-5 | 不够弱 |
+| 仅 mobility | 2-6 | 仍偏强 |
+| mobility + position | 2-6 | 仍偏强 |
+| 仅 position / 仅 territory / 全零 | **0-8** | 采用“仅 position” |
+
+最终 easy：`depth=1 / 1s / 候选24 + weights(safety=mobility=territory=pressure=space=0)`（只保留位置权值表）。
+
+expert（target：再强一点）：
+
+| expert 候选 | vs hard 400/200 | 结论 |
+| --- | --- | --- |
+| d2 1000/300（v1.3） | 6-2（4 开局） | 已强 |
+| d2 1000/400 | 5-3（4 开局） | 加宽饱和 |
+| d2 1500/400 | 5-3（4 开局） | 加宽饱和 |
+| d2 2000/500 | 5-3（4 开局） | 加宽饱和 |
+| d2 1000/300 + 空间/压迫加重 | 4-4（4 开局） | 权重变体不行 |
+| d2 1000/300 + 去空间/压迫 | 4-4（4 开局） | 权重变体不行 |
+| d3 240/128（12s） | 2-2（2 开局） | 不稳定 |
+| d3 300/160（15s） | 1-3（2 开局） | 不行 |
+| **宽 d2 1000/300 + d3 精修 32/64** | **6-2（4 开局）** | **采用** |
+| 宽 d2 1000/300 + d3 精修 48/96 | 2-2（2 开局） | 不采用 |
+
+最终 expert：`depth=3 / 10s / 根1000 / 内部300 / deep_candidate_limit=32 / deep_inner_limit=64`；开局约 4.09s，完成 depth3。
+
+**最终层级（2026-12-24）**：normal 8-0 easy；hard 7-1 normal；expert 6-2 hard（每对 4 开局 × 双色 = 8 局）。
