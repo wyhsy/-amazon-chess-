@@ -4,7 +4,7 @@
 
 ## 合并版快速开始
 
-Windows 64 位压缩包（v1.0.0）请从 [GitHub Releases](https://github.com/wyhsy/-amazon-chess-/releases/latest) 下载：解压整个压缩包后双击 `AmazonChess.exe`（或「启动-普通/困难/专家/人人对战.bat」）。源码运行请先进入含 main.py 的目录。Linux 建议安装 Noto Sans CJK，Windows 默认使用微软雅黑。
+Windows 64 位压缩包（v1.1.0）请从 [GitHub Releases](https://github.com/wyhsy/-amazon-chess-/releases/latest) 下载：解压整个压缩包后双击 `AmazonChess.exe`（或「启动-普通/困难/专家/人人对战.bat」）。源码运行请先进入含 main.py 的目录。Linux 建议安装 Noto Sans CJK，Windows 默认使用微软雅黑。
 
 默认人机普通档，白方先手。右侧可选择对战模式、执子和难度，点击「开始新对局」生效。已有走子时再按一次按钮确认。左键选棋、点蓝色落点、点橙色圆环射箭。右键或 Esc 撤销选择。U 悔棋，R 立即重开。AI 思考时也可悔棋或重开。
 
@@ -108,20 +108,20 @@ python main.py --color black        # 人类执黑，AI 先手
 - **时限**：迭代加深 + `time_limit`；超时返回当前最优，绝不返回非法走法。
 - **难度**：
 
-| 档位 | 搜索深度上限 | 目标时限 | 候选宽度（根/内部） |
-| --- | --- | --- | --- |
-| easy | 1 | 1 秒 | 24 |
-| normal | 2 | 3 秒 | 48 |
-| hard | 2 | 5 秒 | 400 / 200 |
-| expert | 2 | 10 秒 | 1000 / 300 |
+| 档位 | 搜索深度上限 | 目标时限 | 候选宽度（根/内部） | 说明 |
+| --- | --- | --- | --- | --- |
+| easy | 1 | 1 秒 | 24 | 仅位置权值（简化评估） |
+| normal | 2 | 3 秒 | 48 | 完整评估 |
+| hard | 2 | 5 秒 | 400 / 200 | 完整评估 |
+| expert | 3 | 10 秒 | 1000 / 300（depth3 精修 32 / 64） | 先宽 depth2，再对前 32 根候选深度精修 |
 
-使用每次搜索独立的置换表、杀手走法与历史启发。2026-12-24 用多开局复测（4 个随机 4 步开局 × 双色，每对 8 局）：**hard 7-1 normal，expert 6-2 hard**；旧版本实验结果保留在 `docs/experiments.md`。历史会议、计划和路演材料仅供参考。
+使用每次搜索独立的置换表、杀手走法与历史启发。2026-12-24 用多开局复测（4 个随机 4 步开局 × 双色，每对 8 局）：**normal 8-0 easy，hard 7-1 normal，expert 6-2 hard**；旧版本实验结果保留在 `docs/experiments.md`。历史会议、计划和路演材料仅供参考。
 
 ## 文档索引
 
 | 文档 | 用途 |
 | --- | --- |
-| `docs/interface.md` | 接口契约 v1.3（含合并版 `weights`/`cancel`/`expert`/UI 面板与难度参数） |
+| `docs/interface.md` | 接口契约 v1.4（含合并版 `weights`/`cancel`/`expert`/UI 面板与难度参数） |
 | `docs/PROGRESS.md` | 当前进度对接（最新状态、运行、注意事项） |
 | `docs/experiments.md` | 深度/权重/耗时对比实验数据 |
 | `docs/WALKTHROUGH.md` | 从零到有手册（部分内容基于旧版，以代码为准） |

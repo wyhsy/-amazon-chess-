@@ -55,8 +55,8 @@
 
 - [x] `ai_search.py`：Minimax + Alpha-Beta 可运行
 - [x] `ai_eval.py`：6 个特征（机动性 / 领地 / 位置权值表 / 压迫 / 空间连通性 / 安全性）+ 零和一致性测试
-- [x] 人机对战可完整一局；单步思考 easy 约 0.1s / normal 约 0.25s / hard 约 1.5s / expert 约 3.3s（后台线程搜索）
-- [x] 难度 4 档（easy / normal / hard / expert → 搜索深度/候选宽度/时限递增；多开局复测 hard 7-1 normal、expert 6-2 hard）
+- [x] 人机对战可完整一局；单步思考 easy 约 0.1s / normal 约 0.26s / hard 约 1.2s / expert 约 4.1s（后台线程搜索）
+- [x] 难度 4 档（easy 简化评估 / normal / hard / expert 深度精修；多开局复测 normal 8-0 easy、hard 7-1 normal、expert 6-2 hard）
 
 **验收人**：组长（与 AI 下完一局，记录单步耗时与低级失误）。
 

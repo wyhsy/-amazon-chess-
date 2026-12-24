@@ -255,19 +255,23 @@ score = -negamax(棋盘, 对方, depth-1, -beta, -alpha)
 
 ```python
 DIFFICULTY_SETTINGS = {
-    "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
+    "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24,
+               "weights": {"safety": 0, "mobility": 0, "territory": 0,
+                           "pressure": 0, "space": 0}},      # 仅位置权值
     "normal": {"depth": 2, "time_limit": 3.0,
                "candidate_limit": 48},
     "hard":   {"depth": 2, "time_limit": 5.0,
                "candidate_limit": 400, "inner_limit": 200},
-    "expert": {"depth": 2, "time_limit": 10.0,
-               "candidate_limit": 1000, "inner_limit": 300},
+    "expert": {"depth": 3, "time_limit": 10.0,
+               "candidate_limit": 1000, "inner_limit": 300,
+               "deep_candidate_limit": 32, "deep_inner_limit": 64},
 }
 ```
 
 - `candidate_limit`：根节点最多展开多少条走法；
 - `inner_limit`：内部节点（对手回合）最多展开多少条；
-- 四档通过“根/内部候选宽度 + 思考时间”递增：normal 48 → hard 400/200 → expert 1000/300；
+- `deep_candidate_limit` / `deep_inner_limit`：d≥3 精修时的根/内部候选上限；
+- 四档通过“评估简化 + 候选宽度 + 思考时间”递增：easy 仅位置 → normal 48 → hard 400/200 → expert 1000/300 + depth3 精修；
 - 搜索在后台线程运行，窗口不卡；状态栏显示计时。
 
 UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内部参数。
@@ -282,14 +286,14 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 | 档位 | 耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 约 0.13 s | depth 1 |
-| normal | 约 0.25 s | depth 2 |
-| hard | 约 1.45 s（开局） | depth 2（根400/内部200） |
-| expert | 约 3.32 s（开局） | depth 2（根1000/内部300） |
+| easy | 约 0.14 s | depth 1（仅位置权值） |
+| normal | 约 0.26 s | depth 2 |
+| hard | 约 1.16 s（开局） | depth 2（根400/内部200） |
+| expert | 约 4.09 s（开局） | depth 3（宽 depth2 + 深度精修 32/64） |
 
 强度验证（2026-12-24，4 个随机 4 步开局 × 双色，每对 8 局）：
 
-- normal 5-3 easy；
+- **normal 8-0 easy**；
 - **hard 7-1 normal**；
 - **expert 6-2 hard**。
 

@@ -298,28 +298,30 @@ score = 2.5 * (white_mobility - black_mobility)
 ### 8.5 难度参数
 
 ```python
-easy:   depth=1, time_limit=1.0,  candidate_limit=24
+easy:   depth=1, time_limit=1.0,  candidate_limit=24,
+        weights={safety:0, mobility:0, territory:0, pressure:0, space:0}  # 仅位置权值
 normal: depth=2, time_limit=3.0,  candidate_limit=48
 hard:   depth=2, time_limit=5.0,  candidate_limit=400, inner_limit=200
-expert: depth=2, time_limit=10.0, candidate_limit=1000, inner_limit=300
+expert: depth=3, time_limit=10.0, candidate_limit=1000, inner_limit=300,
+        deep_candidate_limit=32, deep_inner_limit=64  # 宽 depth2 后做 depth3 精修
 ```
 
 实测（本机 Python 3.11，标准开局；`docs/experiments.md` 含各深度/宽度明细）：
 
 | 档位 | 开局耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 约 0.13 s | depth 1 |
-| normal | 约 0.25 s | depth 2 |
-| hard | 约 1.45 s | depth 2 |
-| expert | 约 3.32 s | depth 2 |
+| easy | 约 0.14 s | depth 1（简化评估） |
+| normal | 约 0.26 s | depth 2 |
+| hard | 约 1.16 s | depth 2 |
+| expert | 约 4.09 s | depth 3（深度精修） |
 
 强度验证（2026-12-24，4 个随机 4 步开局 × 双色，每对 8 局）：
 
-- normal 5-3 easy；
+- **normal 8-0 easy**；
 - **hard 7-1 normal**；
 - **expert 6-2 hard**。
 
-> 关键踩坑：早期版本尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，实战反而输给 depth=1；2026-12-24 复测又发现 depth3 48/48、d3 64/48、d4 24/24 对 normal 只有 4-4、5-3、5-3，而 depth2 根400/内部200 能 7-1 胜 normal。**当前实现下宽度比“窄而深”更有效**，因此 hard/expert 采用“同深度 + 逐级加宽”，实测耗时远低于时限。复现：`tools/difficulty_match.py --pair normal hard --openings 4`。
+> 关键踩坑：早期版本尝试 depth=3 + 内部只留 16 条候选，结果“看得深但看得窄”，实战反而输给 depth=1；2026-12-24 复测又发现 depth3 48/48、d3 64/48、d4 24/24 对 normal 只有 4-4、5-3、5-3，而 depth2 根400/内部200 能 7-1 胜 normal。**当前实现下宽度比“窄而深”更有效**；expert 用宽 depth2 保证下限，再用剩余时间对前 32 个根候选做 depth3 精修。复现：`tools/difficulty_match.py --pair normal hard --openings 4`。
 
 ---
 
