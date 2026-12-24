@@ -33,7 +33,7 @@ python main.py --color black        # 人类执黑，AI 先手
 测试与工具：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q          # 运行全部测试
+.\.venv\Scripts\python.exe -m pytest -q          # 56 passed
 .\.venv\Scripts\python.exe tools\random_game.py 200
 .\.venv\Scripts\python.exe tools\benchmark.py timing       # 深度/宽度耗时表
 .\.venv\Scripts\python.exe tools\benchmark.py weight-timing # 权重耗时表
@@ -115,3 +115,15 @@ python main.py --color black        # 人类执黑，AI 先手
 | expert | 3 | 10 秒 |
 
 使用每次搜索独立的置换表、杀手走法与历史启发。旧版本实验结果保留在 docs/experiments.md，合并后未复测棋力。历史会议、计划和路演材料仅供参考。
+
+## 文档索引
+
+| 文档 | 用途 |
+| --- | --- |
+| `docs/interface.md` | 接口契约 v1.2（含合并版 `weights`/`cancel`/`expert`/UI 面板） |
+| `docs/PROGRESS.md` | 当前进度对接（最新状态、运行、注意事项） |
+| `docs/experiments.md` | 深度/权重/耗时对比实验数据 |
+| `docs/WALKTHROUGH.md` | 从零到有手册（部分内容基于旧版，以代码为准） |
+| `docs/presentation.md` | 路演讲解稿 / Q&A |
+| `docs/playtest.md` | 队友试玩指南与反馈模板 |
+| `docs/meeting/` | 过程记录 |

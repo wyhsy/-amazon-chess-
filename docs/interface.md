@@ -3,7 +3,7 @@
 > **这是全队最重要的文档。** `ui.py`、`ai_search.py`、`ai_eval.py` 都建立在 `board.py` / `rule.py` 的公开接口之上。
 > 任何人改动本文件描述的接口，都必须走第 6 节的变更流程。
 >
-> 状态：**已冻结 v1.1（2026-10-25，组长定稿）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 只修正 `ai_eval` 的依赖方向、补全 `do_move` 返回值说明，并清理第 3 节的重复条目，作为全队编码的唯一契约。
+> 状态：**已冻结 v1.2（2026-12-22，合并版接口同步）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 修正 `ai_eval` 依赖方向；v1.2 同步合并版新增的 `weights`/`cancel`/`expert`/UI 面板接口，作为全队编码的唯一契约。
 > 如需调整接口，走第 8 节的变更流程（由组长评估后统一同步给队友）。
 
 ---
@@ -139,30 +139,43 @@ def search(
     time_limit: float | None = 3.0,
     candidate_limit: int | None = 32,
     inner_limit: int | None = None,
+    weights: dict | None = None,
+    cancel=None,
 ) -> Move | None:
     """返回该方最佳走法；无棋可走返回 None。超时返回当前已知最优。
 
     candidate_limit: 根节点最多展开的候选走法数
     inner_limit:     内部节点最多展开的候选走法数（None 表示沿用 candidate_limit）
+    weights:         自定义评估权重；None 使用 ai_eval.DEFAULT_WEIGHTS
+    cancel:          可取消对象（threading.Event 等）；被 set 时尽快中止搜索
     """
 
-DIFFICULTY_SETTINGS: dict[str, dict]   # easy / normal / hard -> search 参数
+DIFFICULTY_SETTINGS: dict[str, dict]   # easy / normal / hard / expert -> search 参数
+# 当前默认（2026-12-22 合并版）：easy(1,1s,24)、normal(2,3s,48)、
+# hard(2,5s,根160/内部96)、expert(3,10s,根160/内部96)；可用 tools/benchmark.py 复测。
 
 def search_by_difficulty(
-    board: Board, color: int, difficulty: str = "normal"
+    board: Board, color: int, difficulty: str = "normal", cancel=None
 ) -> Move | None:
     """按难度档位调用 search；ui.py 直接使用这个函数。"""
 
 # ui.py
+LEVELS = {"easy": "简单", "normal": "普通", "hard": "困难", "expert": "专家"}
+
 class GameUI:
     def __init__(self, mode: str = "pve", human_color: int = WHITE,
                  difficulty: str = "normal") -> None: ...
     def run(self) -> None:
         """进入主循环，阻塞直到退出。"""
+    def controls(self) -> list:
+        """返回控制面板按钮：(rect, group, value, label) 列表，供界面/集成测试使用。"""
+
+# 后台搜索：GameUI.ai_result 是 concurrent.futures.Future；GameUI.stop_search 是 threading.Event。
 
 # main.py
 def main() -> None:
-    """解析命令行参数（--mode pvp|pve、--difficulty easy|normal|hard）并启动界面。"""
+    """参数：--mode pvp|pve、--difficulty easy|normal|hard|expert、
+    --color white|black、--smoke-test（绘制一帧后退出）。"""
 ```
 
 ## 6. 依赖方向（单向，禁止反向 import）
@@ -212,3 +225,4 @@ def main() -> None:
 | v0.1 | 2026-09-13 | 初稿：确定模块边界与签名草案 | @wyhsy |
 | **v1.0** | **2026-09-13** | **冻结 D1~D5：棋盘一维数组、`(row, col)` 坐标、`Move` namedtuple、双粒度走法生成、不可变 + 回溯两套 API；作为全队编码契约** | **@wyhsy** |
 | **v1.1** | **2026-10-25** | **允许 `ai_eval.py` → `rule`（依赖仍是 DAG）；补全 `do_move` 三元组返回值说明；清理第 3 节重复条目** | **@wyhsy** |
+| **v1.2** | **2026-12-22** | **合并版接口同步：`search` 新增 `weights`/`cancel`；`DIFFICULTY_SETTINGS` 增加 `expert`；UI 增加 `LEVELS`/`controls()`/后台 Future 取消；`main` 增加 `--smoke-test`** | **@wyhsy** |
