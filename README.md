@@ -4,7 +4,7 @@
 
 ## 合并版快速开始
 
-Windows 64 位压缩包解压后双击 AmazonChess.exe。源码运行请先进入含 main.py 的目录。Linux 建议安装 Noto Sans CJK，Windows 默认使用微软雅黑。
+Windows 64 位压缩包（v1.0.0）请从 [GitHub Releases](https://github.com/wyhsy/-amazon-chess-/releases/latest) 下载：解压整个压缩包后双击 `AmazonChess.exe`（或「启动-普通/困难/专家/人人对战.bat」）。源码运行请先进入含 main.py 的目录。Linux 建议安装 Noto Sans CJK，Windows 默认使用微软雅黑。
 
 默认人机普通档，白方先手。右侧可选择对战模式、执子和难度，点击「开始新对局」生效。已有走子时再按一次按钮确认。左键选棋、点蓝色落点、点橙色圆环射箭。右键或 Esc 撤销选择。U 悔棋，R 立即重开。AI 思考时也可悔棋或重开。
 

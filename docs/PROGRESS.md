@@ -45,7 +45,7 @@ python -m pytest -q                 # 56 passed
 
 - 合并版 README 写明“合并后未复测棋力”：normal(48) / hard(5s) 与之前实验值的强弱还需要复测。
 - 详细实验数据见 `docs/experiments.md`；接口契约见 `docs/interface.md`（v1.2）。
-- Windows README 提到的 `AmazonChess.exe` 压缩包目前**不在 GitHub Releases**；需要打包/上传或找组长获取。
+- Windows 发布包：已上传 GitHub Releases（v1.0.0，含 AmazonChess.exe + 启动 bat + 试玩说明）；下载：https://github.com/wyhsy/-amazon-chess-/releases/latest 。
 - 课程报告/答辩材料尚未按合并版更新。
 
 ## 6. 文档入口
