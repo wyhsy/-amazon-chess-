@@ -21,14 +21,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from board import BLACK, WHITE, initial_board, to_text  # noqa: E402
 from rule import (  # noqa: E402
     BLACK_WIN,
-    DRAW,
     WHITE_WIN,
     apply_move,
     game_result,
     legal_moves,
 )
 
-RESULT_TEXT = {WHITE_WIN: "白方获胜", BLACK_WIN: "黑方获胜", DRAW: "和棋"}
+RESULT_TEXT = {WHITE_WIN: "白方获胜", BLACK_WIN: "黑方获胜"}
 
 
 def main() -> None:
@@ -41,7 +40,7 @@ def main() -> None:
 
     print(f"随机对局开始（最多 {limit} 步）")
     while step < limit:
-        result = game_result(board)
+        result = game_result(board, color)
         if result is not None:
             print(f"\n对局结束：{RESULT_TEXT[result]}（共 {step} 步）")
             break

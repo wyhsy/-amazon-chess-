@@ -13,7 +13,7 @@ import random
 from board import ARROW, BLACK, EMPTY, WHITE, at, empty_board, idx, initial_board
 from rule import (
     BLACK_WIN,
-    DRAW,
+    WHITE_WIN,
     Move,
     apply_move,
     do_move,
@@ -160,15 +160,34 @@ def test_has_any_move_and_win():
     board[idx(0, 0)] = BLACK
     assert has_any_move(board, WHITE)
     assert has_any_move(board, BLACK)
-    assert game_result(board) is None
+    assert game_result(board, WHITE) is None
+    assert game_result(board, BLACK) is None
 
     _seal_white_at_4_4(board)
     assert not has_any_move(board, WHITE)
     assert has_any_move(board, BLACK)
-    assert game_result(board) == BLACK_WIN
+    assert game_result(board, WHITE) == BLACK_WIN, "轮到白方且白方无棋可走 → 白方判负"
+    assert game_result(board, BLACK) is None, "白方被困住但还没轮到白方，对局应继续"
 
 
-def test_draw_when_both_sides_stuck():
+def test_mover_stuck_does_not_end_game_until_its_turn():
+    """题目册第 3 条：只看轮到走子的一方；自己刚走完被困住不算输。"""
+    board = empty_board()
+    board[idx(4, 4)] = WHITE
+    board[idx(0, 0)] = BLACK
+    for r in range(0, 2):
+        for c in range(0, 2):
+            if (r, c) != (0, 0):
+                board[idx(r, c)] = ARROW
+
+    assert not has_any_move(board, BLACK)
+    assert has_any_move(board, WHITE)
+    assert game_result(board, WHITE) is None, "黑方被困但还没轮到黑方，对局应继续"
+    assert game_result(board, BLACK) == WHITE_WIN, "轮到黑方且黑方无棋可走 → 黑方判负"
+
+
+def test_both_sides_stuck_side_to_move_loses():
+    """双方都动不了：轮到谁走而走不动，谁就输（题目册无和棋条款）。"""
     board = empty_board()
     board[idx(4, 4)] = WHITE
     board[idx(0, 0)] = BLACK
@@ -181,7 +200,8 @@ def test_draw_when_both_sides_stuck():
 
     assert not has_any_move(board, WHITE)
     assert not has_any_move(board, BLACK)
-    assert game_result(board) == DRAW
+    assert game_result(board, WHITE) == BLACK_WIN
+    assert game_result(board, BLACK) == WHITE_WIN
 
 
 # --------------------------------------------------------------- 领地数据
@@ -208,7 +228,7 @@ def test_random_game_50_steps():
     color = WHITE
     steps = 0
 
-    while steps < 50 and game_result(board) is None:
+    while steps < 50 and game_result(board, color) is None:
         moves = legal_moves(board, color)
         assert moves, f"{color} 还有棋可走时却生成了空走法列表"
         move = rng.choice(moves)

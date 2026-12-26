@@ -41,11 +41,12 @@ def test_complete_game(game):
         if game.game_over:
             break
     assert game.game_over
+    assert game.show_result, "终局后应弹出结算弹窗"
     game._render()
-    press(game, "start")
-    assert game.confirm and game.game_over
-    press(game, "start")
+    again = next(rect for rect, action, _ in game.dialog_buttons() if action == "again")
+    game.handle_click(again.center)
     assert game.board == initial_board()
+    assert not game.game_over and not game.show_result
 
 
 @pytest.mark.parametrize("level", LEVELS)

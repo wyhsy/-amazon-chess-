@@ -27,7 +27,7 @@ from rule import apply_move, game_result, legal_moves, piece_targets  # noqa: E4
 from ai_eval import evaluate  # noqa: E402
 from ai_search import DIFFICULTY_SETTINGS, search_by_difficulty  # noqa: E402
 
-RESULT_TEXT = {1: "白胜", -1: "黑胜", 0: "和棋", None: "未结束"}
+RESULT_TEXT = {1: "白胜", -1: "黑胜", None: "未结束"}
 
 
 def _other(color: int) -> int:
@@ -87,7 +87,7 @@ def main() -> None:
     started = time.perf_counter()
 
     print(f"white={args.white} black={args.black} max_steps={args.max_steps}")
-    while steps < args.max_steps and game_result(board) is None:
+    while steps < args.max_steps and game_result(board, color) is None:
         kind = args.white if color == WHITE else args.black
         t0 = time.perf_counter()
         move = choose(board, color, kind, rng)
@@ -105,7 +105,7 @@ def main() -> None:
             )
         color = _other(color)
 
-    result = game_result(board)
+    result = game_result(board, color)
     print(
         f"result={RESULT_TEXT.get(result, result)} steps={steps} "
         f"eval={evaluate(board, WHITE):+d} elapsed={time.perf_counter()-started:.1f}s"

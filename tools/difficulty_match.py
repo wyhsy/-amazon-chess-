@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 
 from ai_search import DIFFICULTY_SETTINGS, search  # noqa: E402
 from board import BLACK, WHITE, initial_board  # noqa: E402
-from rule import apply_move, game_result, legal_moves  # noqa: E402
+from rule import WHITE_WIN, apply_move, game_result, legal_moves  # noqa: E402
 
 
 def make_opening(seed: int, plies: int = 4) -> list:
@@ -40,19 +40,19 @@ def make_opening(seed: int, plies: int = 4) -> list:
 
 
 def play(white_level: str, black_level: str, board: list, max_plies: int) -> str:
-    """返回 'W' / 'B' / 'D'。"""
+    """返回 'W' / 'B' / 'U'（超过 max_plies 未结束；题目册无和棋条款）。"""
     board = list(board)
     for ply in range(max_plies):
-        result = game_result(board)
-        if result is not None:
-            return {1: "W", -1: "B", 0: "D"}.get(int(result), "D")
         color = WHITE if ply % 2 == 0 else BLACK
+        result = game_result(board, color)
+        if result is not None:
+            return "W" if result == WHITE_WIN else "B"
         level = white_level if color == WHITE else black_level
         move = search(board, color, **DIFFICULTY_SETTINGS[level])
         if move is None:
             return "B" if color == WHITE else "W"
         board = apply_move(board, move, color)
-    return "D"
+    return "U"
 
 
 def main() -> None:
@@ -69,7 +69,7 @@ def main() -> None:
     if a == b:
         raise SystemExit("A 和 B 不能相同")
 
-    wins = {a: 0, b: 0, "D": 0}
+    wins = {a: 0, b: 0, "U": 0}
     rows = []
     started = time.perf_counter()
     for seed in range(1, args.openings + 1):
@@ -83,16 +83,16 @@ def main() -> None:
                 wins[black_level] += 1
                 winner_name = black_level
             else:
-                wins["D"] += 1
-                winner_name = "和棋"
+                wins["U"] += 1
+                winner_name = "未结束"
             rows.append((seed, white_level, black_level, winner_name))
 
     print("pair=%s vs %s  openings=%d  max_plies=%d  elapsed=%.1fs"
           % (a, b, args.openings, args.max_plies, time.perf_counter() - started))
     for seed, w, bl, winner in rows:
         print("  opening%d  白=%-8s 黑=%-8s  胜者=%s" % (seed, w, bl, winner))
-    print("总战绩：%s 胜 %d，%s 胜 %d，和棋 %d"
-          % (a, wins[a], b, wins[b], wins["D"]))
+    print("总战绩：%s 胜 %d，%s 胜 %d，未结束 %d"
+          % (a, wins[a], b, wins[b], wins["U"]))
 
 
 if __name__ == "__main__":
