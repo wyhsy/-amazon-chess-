@@ -85,3 +85,79 @@
 ```
 
 测试：非 UI 39 项在本地全部通过；UI 8 项在 Windows 本机受 pygame 2.5.2 `SysFont` 字体枚举异常影响（`TypeError: expected str, bytes or os.PathLike object, not int`），与本次 AI 改动无关；Linux CI 覆盖 UI 测试。
+
+## 8. 2026-12-24 难度重标定（多开局复测）
+
+之前第 2~6 节的实验只从**标准开局**跑双色各一局；单个开局的先手/后手偏差很大，不能单独用来判断难度层级。2026-12-24 改为：
+
+- 4 个随机 4 步开局（种子 1~4），每个开局双色互换各一局，每对 8 局；
+- 工具：`tools/difficulty_match.py --pair A B --openings 4`（直接读取 `DIFFICULTY_SETTINGS`）。
+
+### 候选筛选（对 normal 或 hard）
+
+| 候选配置 | 对手 | 战绩 | 结论 |
+| --- | --- | --- | --- |
+| hard 旧：d2 根160/内部96 | normal 48 | 6-2（4 开局） | 有优势但不够 |
+| d3 48/48 | normal 48 | 4-4（4 开局） | 窄而深不够 |
+| d3 64/48 | normal 48 | 5-3（4 开局） | 一般 |
+| d4 24/24 | normal 48 | 5-3（4 开局） | 一般 |
+| d3 128/64 | normal 48 | 3-1（2 开局） | 一般 |
+| d3 160/64 | normal 48 | 3-1（2 开局） | 一般 |
+| d2 300/160 | normal 48 | 2-2（2 开局） | 宽度还不够 |
+| **d2 根400/内部200** | **normal 48** | **7-1（4 开局）** | **选为 hard** |
+| expert 旧：d3 160/96 | hard 400/200 | 1-1（1 开局） | 不够 |
+| d3 200/128 | hard 400/200 | 1-1（1 开局） | 不够 |
+| **d2 根1000/内部300** | **hard 400/200** | **6-2（4 开局）** | **选为 expert** |
+| d2 2000/500 | hard 400/200 | 5-3（4 开局） | 不加宽反而没更好 |
+
+### 最终配置（2026-12-24）
+
+| 档位 | depth | 时限 | 根候选 | 内部候选 | 实测开局耗时 |
+| --- | --- | --- | --- | --- | --- |
+| easy | 1 | 1s | 24 | — | 0.13s |
+| normal | 2 | 3s | 48 | 48 | 0.25s |
+| hard | 2 | 5s | 400 | 200 | 1.45s |
+| expert | 2 | 10s | 1000 | 300 | 3.32s |
+
+结论：在当前实现/评估下，**宽度比“窄而深”更能提升实战强度**；depth3 宽候选在 10 秒内跑不完（d3 240/128 开局约 8.2s，且对更宽的 hard 不稳定），因此 hard/expert 采用“同深度 + 逐级加宽”，实测 5 秒/10 秒预算远未用满。
+
+复现：
+
+```powershell
+.\.venv\Scripts\python.exe tools\difficulty_match.py --pair normal hard --openings 4
+.\.venv\Scripts\python.exe tools\difficulty_match.py --pair hard expert --openings 4
+```
+
+层级结果（8.1 节追加调整后）：**normal 8-0 easy、hard 7-1 normal、expert 6-2 hard**（每对 4 开局 × 双色 = 8 局）。
+
+### 8.1 2026-12-24 追加：easy 简化 + expert 深度精修
+
+easy（target：更简单）：
+
+| easy 变体 | vs normal（4 开局 × 双色） | 结论 |
+| --- | --- | --- |
+| 原版（完整 6 特征） | 3-5 | 不够弱 |
+| 仅 mobility | 2-6 | 仍偏强 |
+| mobility + position | 2-6 | 仍偏强 |
+| 仅 position / 仅 territory / 全零 | **0-8** | 采用“仅 position” |
+
+最终 easy：`depth=1 / 1s / 候选24 + weights(safety=mobility=territory=pressure=space=0)`（只保留位置权值表）。
+
+expert（target：再强一点）：
+
+| expert 候选 | vs hard 400/200 | 结论 |
+| --- | --- | --- |
+| d2 1000/300（v1.3） | 6-2（4 开局） | 已强 |
+| d2 1000/400 | 5-3（4 开局） | 加宽饱和 |
+| d2 1500/400 | 5-3（4 开局） | 加宽饱和 |
+| d2 2000/500 | 5-3（4 开局） | 加宽饱和 |
+| d2 1000/300 + 空间/压迫加重 | 4-4（4 开局） | 权重变体不行 |
+| d2 1000/300 + 去空间/压迫 | 4-4（4 开局） | 权重变体不行 |
+| d3 240/128（12s） | 2-2（2 开局） | 不稳定 |
+| d3 300/160（15s） | 1-3（2 开局） | 不行 |
+| **宽 d2 1000/300 + d3 精修 32/64** | **6-2（4 开局）** | **采用** |
+| 宽 d2 1000/300 + d3 精修 48/96 | 2-2（2 开局） | 不采用 |
+
+最终 expert：`depth=3 / 10s / 根1000 / 内部300 / deep_candidate_limit=32 / deep_inner_limit=64`；开局约 4.09s，完成 depth3。
+
+**最终层级（2026-12-24）**：normal 8-0 easy；hard 7-1 normal；expert 6-2 hard（每对 4 开局 × 双色 = 8 局）。

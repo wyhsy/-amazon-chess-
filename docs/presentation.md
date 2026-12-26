@@ -255,19 +255,23 @@ score = -negamax(棋盘, 对方, depth-1, -beta, -alpha)
 
 ```python
 DIFFICULTY_SETTINGS = {
-    "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24},
+    "easy":   {"depth": 1, "time_limit": 1.0, "candidate_limit": 24,
+               "weights": {"safety": 0, "mobility": 0, "territory": 0,
+                           "pressure": 0, "space": 0}},      # 仅位置权值
     "normal": {"depth": 2, "time_limit": 3.0,
-               "candidate_limit": 160, "inner_limit": 96},
-    "hard":   {"depth": 2, "time_limit": 6.0,
-               "candidate_limit": 160, "inner_limit": 96},
+               "candidate_limit": 48},
+    "hard":   {"depth": 2, "time_limit": 5.0,
+               "candidate_limit": 400, "inner_limit": 200},
     "expert": {"depth": 3, "time_limit": 10.0,
-               "candidate_limit": 160, "inner_limit": 96},
+               "candidate_limit": 1000, "inner_limit": 300,
+               "deep_candidate_limit": 32, "deep_inner_limit": 64},
 }
 ```
 
 - `candidate_limit`：根节点最多展开多少条走法；
 - `inner_limit`：内部节点（对手回合）最多展开多少条；
-- normal / hard / expert 都用根 160、内部 96；区别主要是思考时间（3 / 5 / 10 秒）；
+- `deep_candidate_limit` / `deep_inner_limit`：d≥3 精修时的根/内部候选上限；
+- 四档通过“评估简化 + 候选宽度 + 思考时间”递增：easy 仅位置 → normal 48 → hard 400/200 → expert 1000/300 + depth3 精修；
 - 搜索在后台线程运行，窗口不卡；状态栏显示计时。
 
 UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内部参数。
@@ -282,18 +286,18 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 | 档位 | 耗时 | 完成深度 |
 | --- | --- | --- |
-| easy | 0.6~0.8 s | depth 1 |
-| normal | 约 3 s | 开局 depth 1；中后期走法减少后可到 depth 2 |
-| hard | 约 6 s（开局） | 开局即可完成 depth 2 |
-| expert | 约 10 s | 通常 depth 2；后期走法少时尝试 depth 3 |
+| easy | 约 0.14 s | depth 1（仅位置权值） |
+| normal | 约 0.26 s | depth 2 |
+| hard | 约 1.16 s（开局） | depth 2（根400/内部200） |
+| expert | 约 4.09 s（开局） | depth 3（宽 depth2 + 深度精修 32/64） |
 
-强度验证：
+强度验证（2026-12-24，4 个随机 4 步开局 × 双色，每对 8 局）：
 
-- normal 执白 vs easy：白胜，60 步，评估 +389；
-- easy 执白 vs normal（depth2 黑方）：白胜，82 步，评估 +23（depth2 对弱对手偏保守）；
-- 黑方用 depth1 宽候选：黑胜，37 步，评估 −470。
+- **normal 8-0 easy**；
+- **hard 7-1 normal**；
+- **expert 6-2 hard**。
 
-结论：白方（depth2）很强；黑方在当前评估下 depth1 宽候选更强。比赛/人类对局建议 hard/expert（或让 AI 执白）。
+结论：当前实现下“宽度”比“窄而深”更有效；hard/expert 采用同深度 + 逐级加宽。比赛/人类对局建议 hard 或 expert。
 
 ---
 
@@ -410,7 +414,7 @@ A：课程题目册只规定“行棋方法与皇后相同”，没有骑士走�
 A：开局分支因子约 2176，纯 Python 全宽 depth=2 约 400 万叶节点，3 秒跑不完。我们用“迭代加深 + 走法排序 + 候选裁剪”在时限内做到 depth=2；深度不是唯一指标，估值和排序同样重要。
 
 **Q4：Alpha-Beta 真的有效吗？**
-A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 normal 档约 3 秒完成；hard 档根候选 160、内部 96，开局约 5 秒，换取明显更强的实战表现。
+A：有效，但前提是走法排序。根节点先按静态估值排序，内部按中心度排序；`alpha >= beta` 时剪掉后续分支。实测 hard 档根候选 400、内部 200，开局约 1.5 秒；expert 根 1000、内部 300，开局约 3.3 秒；2026-12-24 多开局复测 hard 7-1 normal、expert 6-2 hard。
 
 **Q5：估值权重怎么定的？**
 A：先用手工先验，再用双色自对弈调整。当前权重：机动性 2.5、领地 0.5、位置 0.5、压迫 3.0、空间 2.0、安全 12.0。`Evaluator` 支持自定义权重，方便做对比实验。
