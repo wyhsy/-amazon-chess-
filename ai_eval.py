@@ -149,20 +149,22 @@ def _space_pair(board) -> tuple:
     比一步 mobility 更能反映长期活动力。纯函数。
     """
     size_of = [0] * CELL_COUNT
-    seen = [False] * CELL_COUNT
+    seen = bytearray(CELL_COUNT)
+    adj = _ADJ
+    empty = EMPTY
 
     for start in range(CELL_COUNT):
-        if board[start] != EMPTY or seen[start]:
+        if board[start] != empty or seen[start]:
             continue
         stack = [start]
-        seen[start] = True
+        seen[start] = 1
         cells = []
         while stack:
             j = stack.pop()
             cells.append(j)
-            for k in _ADJ[j]:
-                if board[k] == EMPTY and not seen[k]:
-                    seen[k] = True
+            for k in adj[j]:
+                if board[k] == empty and not seen[k]:
+                    seen[k] = 1
                     stack.append(k)
         size = len(cells)
         for j in cells:
