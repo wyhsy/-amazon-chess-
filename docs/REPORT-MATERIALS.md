@@ -65,7 +65,7 @@
 | `main.py` | 命令行入口 | `--mode pvp|pve`、`--difficulty easy|normal|hard|expert`、`--color white|black`、`--smoke-test` |
 | `tools/` | 自对弈、随机对局、基准实验、多开局难度验证 | `selfplay.py`、`random_game.py`、`benchmark.py`、`difficulty_match.py` |
 
-依赖方向：`board ← rule ← ai_eval ← ai_search ← ui ← main`；`rule/board/ai_eval/ai_search` 禁止 import pygame，保证 CI 可在无图形环境测试。完整契约见 `docs/interface.md`（v1.5）。
+依赖方向：`board ← rule ← ai_eval ← ai_search ← ui ← main`；`rule/board/ai_eval/ai_search` 禁止 import pygame，保证 CI 可在无图形环境测试。完整契约见 `docs/interface.md`（v1.6）。
 
 ---
 
@@ -75,11 +75,11 @@
 
 - negamax + Alpha-Beta 剪枝，`do_move/undo_move` 就地回溯，不复制棋盘。
 - 迭代加深 + `time_limit` 时限；超时返回当前已知最优，绝不返回非法走法。
-- 走法排序：根节点静态估值排序（只算一次、各层复用）；内部节点“中心度 + 杀手走法 + 历史启发”。
+- 走法排序：根节点静态估值排序（只算一次）；完成一层后按该层**真实分数重排根候选**（让深度精修优先搜索上一层真正靠前的走法）；内部节点“中心度 + 杀手走法 + 历史启发”。
 - 每次搜索独立置换表（TT），`cancel` 支持后台取消。
-- 候选裁剪：`candidate_limit`（根候选）、`inner_limit`（内部候选）；expert 额外支持 `deep_candidate_limit` / `deep_inner_limit`，用于“宽 depth2 + depth3 精修”。
+- 候选裁剪：`candidate_limit`（根候选）、`inner_limit`（内部候选）；expert 额外支持 `deep_candidate_limit` / `deep_inner_limit`，用于“宽 depth2 + depth3 精修（根 32 / 内部 200）”。
 - 终局（v1.5）：`_negamax` 只检查**轮到方** `has_any_move`；无路可走返回负分，不再有和棋分支。
-- 关键性能：评估预计算 8 方向射线和 8 邻接表，单次评估约 **0.084 ms**；`_space_pair` 一次 BFS 同时算黑白空间。
+- 关键性能：评估预计算 8 方向射线和 8 邻接表，单次评估约 **0.084 ms**；`_space_pair` 一次 BFS 同时算黑白空间；`has_any_move` 只查 8 方向相邻格；`_iter_moves` 用预计算射线直接生成；内部排序内联中心度 key。
 
 ### 4.2 评估（`ai_eval.py`）
 
@@ -104,7 +104,7 @@
 | easy | 1 | 1s | 24 | 仅 position | 约 0.14s |
 | normal | 2 | 3s | 48 | 6 特征 | 约 0.26s |
 | hard | 2 | 5s | 400 / 200 | 6 特征 | 约 1.2~1.5s |
-| expert | 3 | 10s | 1000 / 300（depth3 精修 32/64） | 6 特征 | 约 4.1s |
+| expert | 3 | 10s | 1000 / 300（depth3 精修 32/200） | 6 特征 | 约 4.1s |
 
 ### 4.4 难度层级验证（多开局，重要数据）
 
@@ -114,15 +114,16 @@
 | --- | --- | --- |
 | normal vs easy | **normal 8-0** | easy 简化评估后明显更弱 |
 | hard vs normal | **hard 7-1** | hard 远强于 normal |
-| expert vs hard | **expert 6-2** | expert 强于 hard |
+| expert vs hard | **expert 7-1** | expert 明显强于 hard（宽内部精修 + 根排序优化后） |
 
 > 注意：单开局 `tools/selfplay.py` 受先手/后手和单条线路影响极大（同一配置可能各胜一局），**不能**用单局判断强弱；难度验证请使用 `tools/difficulty_match.py --pair A B --openings 4`。
-> 实验过程与候选对比（旧 hard 160/96、depth3 48/48、depth4 24/24、expert depth3 160/96/200/128、纯加宽 1000/400/1500/400/2000/500、权重变体等）见 `docs/experiments.md` 第 8 节。
+> 实验过程与候选对比（旧 hard 160/96、depth3 48/48、depth4 24/24、窄内部精修对 hard 0-4、纯加宽、权重变体、根排序 + 宽内部 7-1 等）见 `docs/experiments.md` 第 8、9 节。
 
 ### 4.5 性能数据（本机标准开局，可复现）
 
-- 评估：约 0.084 ms/次（约 0.42 ms → 0.084 ms，5 倍提速）。
-- 搜索（`tools/benchmark.py timing`）：depth2 根48 约 0.25s；depth2 根160/内部96 约 0.51s；depth3 根32/内部32 约 1.23s；均远低于各自时限。
+- 评估：约 0.084 ms/次（约 0.42 ms → 0.084 ms，5 倍提速）；2026-12-26 进一步优化空间 BFS/`has_any_move`/走法生成/排序。
+- 搜索（`tools/benchmark.py timing`）：depth2 根48 约 0.25s；depth2 根160/内部96 约 0.51s；depth3 根32/内部32 约 1.23s；expert 最终配置开局约 4.06s（depth3 精修 32/200），均远低于各自时限。
+- 等价性验证：`has_any_move` 邻居判定 vs 原 `piece_targets`（2001 个随机棋盘 0 mismatch）；`_iter_moves` vs `rule.legal_moves`（300 个随机棋盘 0 mismatch）。
 - 复现命令：
   ```powershell
   .\.venv\Scripts\python.exe tools\benchmark.py timing
@@ -170,11 +171,11 @@
 
 ## 7. 版本、分支与发布
 
-- 分支策略：`dev` 开发、`main` 稳定；当前 `dev` 与 `main` 内容一致（v1.5）；旧功能分支已清理。
-- PR 历史（关键）：#27 深度/权重实验与搜索优化（@qiqiyuexi）、#28 统一 main/dev + UI 重构、#31/#32 难度重标定与 easy/expert 调整（@wyhsy）、#34 main 同步、2026-12-26 @guoyi1005 终局修正/结束弹窗整合。
-- 接口契约：`docs/interface.md` **v1.5**（含 `game_result(board, turn)`、`search` 的 `weights`/`cancel`/`deep_*`、UI `controls()`/`dialog_buttons()` 等）。
-- GitHub Releases：最新 `v1.2.0`（Windows 64 位 zip，含终局修正与结束弹窗）；旧 `v1.0.0` 已清理，`v1.1.0` 保留作历史版本。
-- 本地资料目录（`C:\Users\ASUS\Desktop\肆如破竹`）：`repo/`（仓库）、`发布包/AmazonChess-v1.2.0-win64.zip`、`课程资料/`（题目册/要求/模板/规则图）、`项目资料说明.md`。
+- 分支策略：`dev` 开发、`main` 稳定；当前 `dev` 与 `main` 内容一致（v1.6）；旧功能分支已清理。
+- PR 历史（关键）：#27 深度/权重实验与搜索优化（@qiqiyuexi）、#28 统一 main/dev + UI 重构、#31/#32 难度重标定与 easy/expert 调整（@wyhsy）、#34 main 同步、#35 终局修正/结束弹窗/报告素材整合、2026-12-26 expert 专项优化。
+- 接口契约：`docs/interface.md` **v1.6**（含 `game_result(board, turn)`、`search` 的 `weights`/`cancel`/`deep_*`、UI `controls()`/`dialog_buttons()` 等）。
+- GitHub Releases：最新 `v1.3.0`（Windows 64 位 zip，含终局修正、结束弹窗、expert 强化）；`v1.1.0`/`v1.2.0` 保留作历史版本（旧 `v1.0.0` 已清理）。
+- 本地资料目录（`C:\Users\ASUS\Desktop\肆如破竹`）：`repo/`（仓库）、`发布包/AmazonChess-v1.3.0-win64.zip`、`课程资料/`（题目册/要求/模板/规则图）、`项目资料说明.md`。
 
 ---
 
@@ -186,14 +187,14 @@
 | M2 可玩界面 | 已完成 | Pygame 界面、三段点击、pvp/pve、悔棋/重开/提示 |
 | M3 AI 接入 | 已完成 | Minimax/Alpha-Beta/迭代加深/置换表/杀手历史/6 特征/四档难度 |
 | M4 打磨发布 | 大部分完成 | 难度标定与多种子验证、CI、Release、文档与报告素材；**课程报告定稿/答辩稿待组长统稿** |
-| 2026-12-26 增量 | 已完成 | 终局判定按题目册修正（去和棋）、结束弹窗、59 测试、文档同步 |
+| 2026-12-26 增量 | 已完成 | 终局判定按题目册修正（去和棋）、结束弹窗、expert 专项强化（7-1 hard）、59 测试、文档同步 |
 
 ---
 
 ## 9. 已知问题 / 后续可改进
 
 1. **先手/后手与单开局偏差**：亚马逊棋先手优势明显，单局 selfplay 不适合判断强度；已用多开局 × 双色验证，进一步可扩大开局数统计。
-2. **搜索性能上限**：纯 Python 下 depth3 全宽在 10 秒内跑不完；expert 采用“宽 depth2 + depth3 精修”折中；后续可用更快语言（Cython/C++/Rust）或更强剪枝/置换表策略。
+2. **搜索性能上限**：纯 Python 下 depth3 全宽在 10 秒内跑不完；expert 采用“宽 depth2 + depth3 宽内部精修（根 32 / 内部 200）”折中；**教训：窄内部精修（内部 64）会漏对手关键应对，depth5 32/64 对 hard 曾 0-4**；后续可用更快语言（Cython/C++/Rust）、PVS/更强剪枝或更大置换表。
 3. **评估是手工特征**：权重来自小样本自对弈实验，未做强化学学习/自动调参；可增加开局库或自动权重搜索。
 4. **规则口径修正历史**：早期文档写过“双方无路和棋”，2026-12-26 已按题目册改为“轮到方无路判负；无和棋”；旧会议记录保留作历史。
 5. **报告/答辩**：本次只整合了素材与文档；最终报告正文、答辩 PPT 和演示录屏还需要组长完成。
@@ -212,4 +213,4 @@
 7. **项目管理和分工**：取第 1 节分工 + 第 7 节版本/PR + 第 8 节里程碑。
 8. **总结与展望**：取第 9 节。
 
-> 详细手册：`docs/WALKTHROUGH.md`；路演 Q&A：`docs/presentation.md`；实验明细：`docs/experiments.md`；接口契约：`docs/interface.md`（v1.5）；过程记录：`docs/meeting/`。
+> 详细手册：`docs/WALKTHROUGH.md`；路演 Q&A：`docs/presentation.md`；实验明细：`docs/experiments.md`；接口契约：`docs/interface.md`（v1.6）；过程记录：`docs/meeting/`。

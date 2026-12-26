@@ -205,11 +205,15 @@ def has_any_move(board: Board, color: int) -> bool:
     """
     该方是否还有棋可走（用于终局判定，应比 legal_moves 早退更高效）。
     只要有一枚棋子能移动，就有棋可走。
+
+    皇后走法的性质：一枚棋子能移动 ⇔ 它 8 个方向上至少有一个相邻格为空
+    （若相邻格被占，该方向被挡住；若相邻格为空，至少能走一步）。
+    直接查预计算射线的第一个格子，避免逐个调用 piece_targets()。
     """
-    for r in range(BOARD_SIZE):
-        for c in range(BOARD_SIZE):
-            if at(board, r, c) == color:
-                if piece_targets(board, r, c):
+    for i, value in enumerate(board):
+        if value == color:
+            for ray in _RAYS[i]:
+                if ray and board[ray[0]] == EMPTY:
                     return True
     return False
 

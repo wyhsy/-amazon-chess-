@@ -3,7 +3,7 @@
 > **这是全队最重要的文档。** `ui.py`、`ai_search.py`、`ai_eval.py` 都建立在 `board.py` / `rule.py` 的公开接口之上。
 > 任何人改动本文件描述的接口，都必须走第 6 节的变更流程。
 >
-> 状态：**已冻结 v1.5（2026-12-26，终局判定按题目册修正）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 修正 `ai_eval` 依赖方向；v1.2 同步合并版新增的 `weights`/`cancel`/`expert`/UI 面板接口；v1.3 更新候选宽度；v1.4 新增 `deep_candidate_limit`/`deep_inner_limit`（expert 宽 depth2 + depth3 精修）并把 easy 改成仅位置权值评估；v1.5 `game_result(board, turn)` 接收轮到走子的一方，轮到方无棋可走判负，移除和棋（组长同意）。
+> 状态：**已冻结 v1.6（2026-12-26，expert 难度专项强化）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 修正 `ai_eval` 依赖方向；v1.2 同步合并版新增的 `weights`/`cancel`/`expert`/UI 面板接口；v1.3 更新候选宽度；v1.4 新增 `deep_candidate_limit`/`deep_inner_limit`；v1.5 `game_result(board, turn)` 终局修正（无和棋）；v1.6 expert 深度精修内部候选 64→200，根候选按 depth2 真实分数重排，并做 `has_any_move`/走法生成/排序/空间评估性能优化（接口签名不变）。
 > 如需调整接口，走第 8 节的变更流程（由组长评估后统一同步给队友）。
 
 ---
@@ -155,9 +155,9 @@ def search(
     """
 
 DIFFICULTY_SETTINGS: dict[str, dict]   # easy / normal / hard / expert -> search 参数
-# 当前默认（2026-12-24 v1.4）：easy(1,1s,24,仅位置权值)、normal(2,3s,48)、
-# hard(2,5s,根400/内部200)、expert(3,10s,根1000/内部300 + depth3精修32/64)；
-# 多开局复测 normal 8-0 easy、hard 7-1 normal、expert 6-2 hard。
+# 当前默认（2026-12-26 v1.6）：easy(1,1s,24,仅位置权值)、normal(2,3s,48)、
+# hard(2,5s,根400/内部200)、expert(3,10s,根1000/内部300 + depth3精修32/200)；
+# 多开局复测 normal 8-0 easy、hard 7-1 normal、expert 7-1 hard。
 
 def search_by_difficulty(
     board: Board, color: int, difficulty: str = "normal", cancel=None
@@ -234,3 +234,4 @@ def main() -> None:
 | **v1.3** | **2026-12-24** | **难度参数重标定：hard 改为根400/内部200、expert 改为根1000/内部300（仍 depth2）；多开局复测 hard 7-1 normal、expert 6-2 hard** | **@wyhsy** |
 | **v1.4** | **2026-12-24** | **easy 改为仅位置权值评估；`search` 新增 `deep_candidate_limit`/`deep_inner_limit`；expert 改为宽 depth2 + depth3 精修（32/64），多开局复测 6-2 hard** | **@wyhsy** |
 | **v1.5** | **2026-12-26** | **终局判定按题目册修正：`game_result(board, turn)` 接收轮到走子方，轮到方无棋可走判负；移除 `DRAW`/和棋。同步 `ui.py`、`ai_search.py`、`tools/` 与 `test/test_rule.py`** | **@guoyi1005（组长 @wyhsy 同意）** |
+| **v1.6** | **2026-12-26** | **expert 专项强化：深度精修内部候选 64→200；根候选按 depth2 真实分数重排；`has_any_move`/走法生成/排序/空间评估提速；接口签名不变，多开局复测 expert 7-1 hard** | **@wyhsy** |
