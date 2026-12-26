@@ -26,8 +26,10 @@ from __future__ import annotations
 import heapq
 import time
 
-from board import BLACK, BOARD_SIZE, EMPTY, WHITE, idx
-from rule import has_any_move, Move, do_move, piece_targets, shot_targets, undo_move
+from board import BLACK, BOARD_SIZE, EMPTY, WHITE
+from rule import (
+    has_any_move, Move, do_move, undo_move, _RAYS as _RULE_RAYS,
+)
 from ai_eval import Evaluator, evaluate
 
 #: 胜负分（远大于估值函数的量级）
@@ -61,14 +63,16 @@ DIFFICULTY_SETTINGS = {
     "normal": {"depth": 2, "time_limit": 3.0, "candidate_limit": 48},
     "hard": {"depth": 2, "time_limit": 5.0, "candidate_limit": 400, "inner_limit": 200},
     # expert：先完成宽 depth2（1000/300），再用剩余时间对前 32 个根候选做 depth3 精修
-    # （内部 64）。深度3全宽在 10s 内跑不完；窄而深的 depth3 也不如宽 depth2。
+    # （内部 200）。2026-12-26 专项复测：内部 64 太窄会漏对手关键应对（depth5 32/64
+    # 对 hard 0-4）；内部提到 200 并配合“按 depth2 真实分数重排根候选”后，对 hard 7-1
+    # （4 个随机 4 步开局 × 双色，8 局）；depth 上限保持 3，避免窄而深失控。
     "expert": {
         "depth": 3,
         "time_limit": 10.0,
         "candidate_limit": 1000,
         "inner_limit": 300,
         "deep_candidate_limit": 32,
-        "deep_inner_limit": 64,
+        "deep_inner_limit": 200,
     },
 }
 
@@ -95,35 +99,47 @@ def _build_center_table() -> list:
 
 
 _CENTER = _build_center_table()
+#: 100 格下标 -> 坐标；用于快速生成走法（避免反复 divmod/rc 函数调用）
+_RC = tuple((i // BOARD_SIZE, i % BOARD_SIZE) for i in range(BOARD_SIZE * BOARD_SIZE))
 
 
 def _move_order_score(move: Move) -> int:
     """纯几何启发式：落点权重高于箭位，越靠中心越优先。"""
-    return _CENTER[idx(*move.dst)] * 3 + _CENTER[idx(*move.arrow)] * 2
+    dst = move.dst
+    arr = move.arrow
+    return _CENTER[dst[0] * BOARD_SIZE + dst[1]] * 3 + _CENTER[arr[0] * BOARD_SIZE + arr[1]] * 2
 
 
 def _iter_moves(board, color: int):
     """惰性生成该方的完整合法走法（移动 + 射箭）。
 
-    与 rule.legal_moves 的结果一致，但分步生成、不一次性占用几千条走法的内存。
-    注意：内部会临时改棋盘来算箭位，但**在 yield 之前一定恢复**，调用方拿到的
-    棋盘始终是原始局面。
+    与 rule.legal_moves 的结果一致，但直接用预计算射线生成、不经过
+    piece_targets()/shot_targets() 的坐标元组往返；内部临时改棋盘算箭位，
+    在 yield 之前一定恢复，调用方拿到的棋盘始终是原始局面。
     """
+    rays = _RULE_RAYS
+    rc = _RC
     for i, value in enumerate(board):
         if value != color:
             continue
-        src = divmod(i, BOARD_SIZE)
-        for dst in piece_targets(board, *src):
-            dst_i = idx(*dst)
-            old_src, old_dst = board[i], board[dst_i]
-            board[i] = EMPTY
-            board[dst_i] = color
-            try:
-                arrows = shot_targets(board, *dst)
-            finally:
-                board[i], board[dst_i] = old_src, old_dst
-            for arrow in arrows:
-                yield Move(src, dst, arrow)
+        src = rc[i]
+        for ray in rays[i]:
+            for j in ray:
+                if board[j] != EMPTY:
+                    break
+                board[i] = EMPTY
+                board[j] = color
+                arrows = []
+                for ray2 in rays[j]:
+                    for k in ray2:
+                        if board[k] != EMPTY:
+                            break
+                        arrows.append(rc[k])
+                board[i] = value
+                board[j] = EMPTY
+                dst = rc[j]
+                for arr in arrows:
+                    yield Move(src, dst, arr)
 
 
 def _order_moves_by_eval(board, color: int, moves: list, deadline, state: dict,
@@ -172,14 +188,18 @@ def _order_internal(moves: list, ply: int, ctx: dict, limit):
     killers = ctx["killers"]
     killer_bucket = killers[ply] if ply < len(killers) else ()
     history = ctx["history"]
+    center = _CENTER
+    first_killer = killer_bucket[0] if killer_bucket else None
+    second_killer = killer_bucket[1] if len(killer_bucket) > 1 else None
 
     def key(move: Move):
-        score = _move_order_score(move)
-        if killer_bucket:
-            if move == killer_bucket[0]:
-                score += 1_000_000
-            elif len(killer_bucket) > 1 and move == killer_bucket[1]:
-                score += 500_000
+        dst = move.dst
+        arr = move.arrow
+        score = center[dst[0] * BOARD_SIZE + dst[1]] * 3 + center[arr[0] * BOARD_SIZE + arr[1]] * 2
+        if move == first_killer:
+            score += 1_000_000
+        elif move == second_killer:
+            score += 500_000
         score += history.get(move, 0)
         return score
 
@@ -257,27 +277,30 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
 def _search_root(board, color: int, depth: int, deadline, candidate_limit: int | None,
                  inner_limit: int | None, counter: list, scored: list,
                  eval_fn, ctx: dict):
-    """搜索根节点，返回 (最优走法, 是否完整完成)。
+    """搜索根节点，返回 (最优走法, 是否完整完成, 根走法分数列表)。
 
-    scored 是已经按静态估值降序排好的 [(score, move), ...]（由 search 算一次、
-    各层复用）。depth<=1 时直接返回静态最优。
+    scored 是已经排好序的 [(score, move), ...]（由 search 维护、各层复用）。
+    depth<=1 时直接返回静态最优。
+    返回的第三项 [(score, move), ...] 用于完成一层后按真实分数重排根候选，
+    让更深一层优先搜索上一层真正靠前的走法。
     超时导致根循环提前结束时，第二个返回值为 False；search 只把完整
     完成的层记为已完成深度，避免 last_stats 把"部分搜索"误报成完整搜索。
     """
     if not scored:
-        return None, False
+        return None, False, []
 
     if depth <= 1:
-        return scored[0][1], True
+        return scored[0][1], True, []
 
     if candidate_limit:
         scored = scored[:candidate_limit]
 
     best_move = scored[0][1]
     alpha = -INF
+    results = []
     for _, move in scored:
         if deadline is not None and time.perf_counter() >= deadline:
-            return best_move, False
+            return best_move, False, results
         old = do_move(board, move, color)
         try:
             score = -_negamax(
@@ -287,10 +310,11 @@ def _search_root(board, color: int, depth: int, deadline, candidate_limit: int |
             )
         finally:
             undo_move(board, move, color, old)
+        results.append((score, move))
         if score > alpha:
             alpha = score
             best_move = move
-    return best_move, True
+    return best_move, True, results
 
 
 def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
@@ -356,7 +380,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
 
     for d in range(1, max_depth + 1):
         if d == 1:
-            candidate, finished = scored[0][1], not state["truncated"]
+            candidate, finished, root_results = scored[0][1], not state["truncated"], []
         else:
             root_limit = candidate_limit
             node_inner = inner_limit
@@ -366,7 +390,7 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
                 if deep_inner_limit:
                     node_inner = deep_inner_limit
             try:
-                candidate, finished = _search_root(
+                candidate, finished, root_results = _search_root(
                     board, color, d, deadline, root_limit, node_inner,
                     counter, scored, eval_fn, ctx,
                 )
@@ -379,8 +403,15 @@ def search(board, color: int, depth: int = 2, time_limit: float | None = 3.0,
                 best = candidate
             if finished:
                 completed_depth = d
-                if d > 1:
-                    # 把本层最优走法挪到根排序最前，下一层搜索可以更早剪枝
+                if root_results:
+                    # 用本层真实分数重排根候选：下一层（尤其深度精修）
+                    # 直接取上一层真正靠前的走法，而不是静态估值前 N。
+                    root_results.sort(key=lambda item: item[0], reverse=True)
+                    searched = {item[1] for item in root_results}
+                    rest = [item for item in scored if item[1] not in searched]
+                    scored = root_results + rest
+                elif d > 1:
+                    # 兜底：把本层最优走法挪到根排序最前
                     for i, item in enumerate(scored):
                         if item[1] == candidate:
                             if i:

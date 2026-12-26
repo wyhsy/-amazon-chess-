@@ -263,14 +263,14 @@ DIFFICULTY_SETTINGS = {
                "candidate_limit": 400, "inner_limit": 200},
     "expert": {"depth": 3, "time_limit": 10.0,
                "candidate_limit": 1000, "inner_limit": 300,
-               "deep_candidate_limit": 32, "deep_inner_limit": 64},
+               "deep_candidate_limit": 32, "deep_inner_limit": 200},
 }
 ```
 
 - `candidate_limit`：根节点最多展开多少条走法；
 - `inner_limit`：内部节点（对手回合）最多展开多少条；
-- `deep_candidate_limit` / `deep_inner_limit`：d≥3 精修时的根/内部候选上限；
-- 四档通过“评估简化 + 候选宽度 + 思考时间”递增：easy 仅位置 → normal 48 → hard 400/200 → expert 1000/300 + depth3 精修；
+- `deep_candidate_limit` / `deep_inner_limit`：d≥3 精修时的根/内部候选上限（根候选按 depth2 真实分数重排）；
+- 四档通过“评估简化 + 候选宽度 + 思考时间”递增：easy 仅位置 → normal 48 → hard 400/200 → expert 1000/300 + depth3 精修 32/200；
 - 搜索在后台线程运行，窗口不卡；状态栏显示计时。
 
 UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内部参数。
@@ -288,15 +288,15 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 | easy | 约 0.14 s | depth 1（仅位置权值） |
 | normal | 约 0.26 s | depth 2 |
 | hard | 约 1.16 s（开局） | depth 2（根400/内部200） |
-| expert | 约 4.09 s（开局） | depth 3（宽 depth2 + 深度精修 32/64） |
+| expert | 约 4.06 s（开局） | depth 3（宽 depth2 + 深度精修 32/200） |
 
-强度验证（2026-12-24，4 个随机 4 步开局 × 双色，每对 8 局）：
+强度验证（2026-12-26，4 个随机 4 步开局 × 双色，每对 8 局）：
 
 - **normal 8-0 easy**；
 - **hard 7-1 normal**；
-- **expert 6-2 hard**。
+- **expert 7-1 hard**。
 
-结论：当前实现下“宽度”比“窄而深”更有效；hard/expert 采用同深度 + 逐级加宽。比赛/人类对局建议 hard 或 expert。
+结论：当前实现下“宽度（尤其内部候选）”比“窄而深”更有效；expert 用宽 depth2 + 宽内部 depth3 精修 + 根候选按 depth2 分数重排。比赛/人类对局建议 expert。
 
 ---
 
