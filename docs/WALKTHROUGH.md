@@ -10,7 +10,7 @@
 - **项目**：亚马逊棋（Amazon Chess）人机博弈程序，课程设计作品。
 - **规则**：10×10 棋盘，黑白各 4 枚“亚马逊”；走法与国际象棋的**皇后**相同（8 方向任意距离），**没有马步**。
 - **一回合**：先移动一枚己方棋子，再从落点射一支箭；箭头变成永久障碍。
-- **胜负**：轮到某方时无任何合法走法，该方判负；双方都无路可走为和棋。领地只用于 AI 估值，**不判胜负**。
+- **胜负**：某方走完后，轮到走子的一方无任何合法走法，该方判负（题目册没有和棋条款）。领地只用于 AI 估值，**不判胜负**。
 - **技术栈**：Python 3.9+、Pygame、pytest；AI 使用 Minimax + Alpha-Beta。
 - **最终形态**：人人对战（pvp）、人机对战（pve，三档难度）、47 个自动化测试、完整路演材料。
 
@@ -201,16 +201,16 @@ def has_any_move(board, color):
             return True
     return False
 
-def game_result(board):
-    white_can = has_any_move(board, WHITE)
-    black_can = has_any_move(board, BLACK)
-    if not white_can and not black_can: return DRAW
-    if not white_can: return BLACK_WIN
-    if not black_can: return WHITE_WIN
-    return None
+def game_result(board, turn):
+    """turn = 当前轮到走子的一方；轮到方无棋可走则对方胜。"""
+    if has_any_move(board, turn):
+        return None
+    return BLACK_WIN if turn == WHITE else WHITE_WIN
 ```
 
 关键优化：判断终局只看“棋子能不能移动”，不用看能否射箭。因为如果棋子能从 A 走到 B，A 移开后空出来，把箭射回 A 一定合法。
+
+题目册第 3 条只看向**轮到走子的一方**：自己走完被困住不算输，要等轮到自己；没有和棋条款（双方都动不了时轮到的一方判负）。
 
 `territory()` 只给 AI 估值和界面显示用，**不判胜负**。
 
@@ -359,7 +359,7 @@ hard 档开局会卡约 4 秒（同步搜索），状态栏会提前显示提示
 
 | 文件 | 数量 | 覆盖 |
 | --- | --- | --- |
-| `test/test_rule.py` | 19 | 开局、走法数、穿子、箭位、do/undo、围死、和棋、50 步随机对局 |
+| `test/test_rule.py` | 20 | 开局、走法数、穿子、箭位、do/undo、围死与终局、50 步随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、空棋盘、位置表、中心/角落 |
 | `test/test_search.py` | 10 | 合法走法、无路可走、不修改棋盘、超时、候选裁剪、自定义权重、难度入口 |
 | `test/test_ui.py` | 8 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋 |

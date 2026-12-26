@@ -16,10 +16,9 @@ from board import (
     idx, rc, in_bounds, at, clone,
 )
 
-# ===== 胜负常量 =====
+# ===== 胜负常量（题目册无和棋条款）=====
 WHITE_WIN = 1
 BLACK_WIN = -1
-DRAW = 0
 
 # ===== 走法结构 =====
 Move = namedtuple("Move", "src dst arrow")
@@ -215,20 +214,17 @@ def has_any_move(board: Board, color: int) -> bool:
     return False
 
 
-def game_result(board: Board) -> int | None:
+def game_result(board: Board, turn: int) -> int | None:
     """
-    None=未结束；DRAW=和棋；WHITE_WIN / BLACK_WIN=已分胜负。
-    规则：该方 has_any_move 为 False 时该方判负；双方都无法走子为和棋。
+    终局判定（题目册第 3 条）：某方走完后，轮到走子的一方若 4 枚棋子都不能动，该方判负。
+
+    参数 turn 为当前轮到走子的一方（WHITE / BLACK）。
+    返回 None=未结束；WHITE_WIN / BLACK_WIN=胜方（对方）。
+    题目册没有和棋条款；只看向轮到的一方，走完一步自己被困住不算输。
     """
-    black_can = has_any_move(board, BLACK)
-    white_can = has_any_move(board, WHITE)
-    if not black_can and not white_can:
-        return DRAW
-    if not black_can:
-        return WHITE_WIN
-    if not white_can:
-        return BLACK_WIN
-    return None
+    if has_any_move(board, turn):
+        return None
+    return BLACK_WIN if turn == WHITE else WHITE_WIN
 
 
 # ====================== 领地计算（仅供估值/显示，不判胜负）======================

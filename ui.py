@@ -25,7 +25,6 @@ import pygame
 from board import ARROW, BLACK, BOARD_SIZE, EMPTY, WHITE, at, idx, initial_board
 from rule import (
     BLACK_WIN,
-    DRAW,
     WHITE_WIN,
     Move,
     apply_move,
@@ -60,7 +59,6 @@ def load_font(size, bold=False):
 RESULT_TEXT = {
     WHITE_WIN: "白方获胜",
     BLACK_WIN: "黑方获胜",
-    DRAW: "和棋",
 }
 
 
@@ -86,7 +84,7 @@ class GameUI:
         self.arrow_targets = []     # 已选落点后的合法箭位
         self.message = ""           # 状态栏提示
         self.game_over = False
-        self.result = None          # None / DRAW / WHITE_WIN / BLACK_WIN
+        self.result = None          # None / WHITE_WIN / BLACK_WIN
         self.ai_thinking = False
         self.running = True
         self.history = []           # 悔棋用：每步之前的 (board, turn, game_over, result, last_move)
@@ -201,7 +199,7 @@ class GameUI:
         self._clear_selection()
         self.message = ""
 
-        self.result = game_result(self.board)
+        self.result = game_result(self.board, self.turn)
         if self.result is not None:
             self.game_over = True
             self.message = f"{RESULT_TEXT[self.result]}，按 R 再来一局"
@@ -345,7 +343,7 @@ class GameUI:
         self.ai_elapsed = 0.0
 
         if move is None:
-            self.result = game_result(self.board)
+            self.result = game_result(self.board, self.turn)
             self.game_over = self.result is not None
             self.message = f"{RESULT_TEXT.get(self.result, 'AI 无棋可走')}，按 R 再来一局"
             return
@@ -370,7 +368,7 @@ class GameUI:
             self.ai_thinking = False
 
         if move is None:
-            self.result = game_result(self.board)
+            self.result = game_result(self.board, self.turn)
             self.game_over = True
             self.message = f"{RESULT_TEXT.get(self.result, 'AI 无棋可走')}，按 R 再来一局"
             return

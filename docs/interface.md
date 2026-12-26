@@ -3,7 +3,7 @@
 > **这是全队最重要的文档。** `ui.py`、`ai_search.py`、`ai_eval.py` 都建立在 `board.py` / `rule.py` 的公开接口之上。
 > 任何人改动本文件描述的接口，都必须走第 6 节的变更流程。
 >
-> 状态：**已冻结 v1.4（2026-12-24，easy 简化评估 + expert 深度精修）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 修正 `ai_eval` 依赖方向；v1.2 同步合并版新增的 `weights`/`cancel`/`expert`/UI 面板接口；v1.3 更新候选宽度；v1.4 新增 `deep_candidate_limit`/`deep_inner_limit`（expert 宽 depth2 + depth3 精修）并把 easy 改成仅位置权值评估。
+> 状态：**已冻结 v1.5（2026-12-26，终局判定按题目册修正）**——第 1 节的 5 个决策点沿用 v1.0；v1.1 修正 `ai_eval` 依赖方向；v1.2 同步合并版新增的 `weights`/`cancel`/`expert`/UI 面板接口；v1.3 更新候选宽度；v1.4 新增 `deep_candidate_limit`/`deep_inner_limit`（expert 宽 depth2 + depth3 精修）并把 easy 改成仅位置权值评估；v1.5 `game_result(board, turn)` 接收轮到走子的一方，轮到方无棋可走判负，移除和棋（组长同意）。
 > 如需调整接口，走第 8 节的变更流程（由组长评估后统一同步给队友）。
 
 ---
@@ -61,7 +61,6 @@ def to_text(board: Board) -> str                # 渲染成字符画（调试/�
 ```python
 WHITE_WIN = 1
 BLACK_WIN = -1
-DRAW = 0
 
 def piece_targets(board: Board, r: int, c: int) -> list[tuple[int, int]]:
     """单个棋子的可移动目标格（皇后 8 方向直线），不包含射箭。
@@ -94,8 +93,9 @@ def has_any_move(board: Board, color: int) -> bool:
 def territory(board: Board) -> tuple[int, int]:
     """(黑方领地, 白方领地)：每枚棋子 8 方向紧邻空格各记 1 分；只作估值特征与界面显示用，不判定胜负。"""
 
-def game_result(board: Board) -> int | None:
-    """None=未结束；DRAW=和棋；WHITE_WIN / BLACK_WIN=已分胜负。"""
+def game_result(board: Board, turn: int) -> int | None:
+    """turn=当前轮到走子的一方（WHITE / BLACK）。
+    None=未结束；轮到方无棋可走时返回对方胜（WHITE_WIN / BLACK_WIN）。题目册无和棋条款。"""
 ```
 
 **规则要点（实现时必须逐条写测试）**：
@@ -103,7 +103,7 @@ def game_result(board: Board) -> int | None:
 1. 一回合 = **先移动己方亚马逊，再从落点射箭**，两段都走皇后路线（8 方向直线；题目册未规定马步，因此不实现），路径上不能有障碍（棋子或箭头）。
 2. 射箭落点从落点出发计算，**箭不能射到自己所在格**。
 3. 棋子和箭头占据的格子：不可通过、不可落子。
-4. 该方 `has_any_move` 为 `False` 时该方判负；双方都无法走子为和棋。
+4. 某方走完后，轮到走子的一方（`turn`）`has_any_move` 为 `False` 时该方判负；题目册没有和棋条款（自己走完被困住不算输，要等轮到自己；双方都无法走子时轮到的一方判负）。
 5. 胜负只按第 4 条判定；`territory()` 仅供 AI 估值与界面显示，**不用于判定胜负**（题目册没有这条规则）。
 
 ## 4. 估值函数（`ai_eval.py`）
@@ -233,3 +233,4 @@ def main() -> None:
 | **v1.2** | **2026-12-22** | **合并版接口同步：`search` 新增 `weights`/`cancel`；`DIFFICULTY_SETTINGS` 增加 `expert`；UI 增加 `LEVELS`/`controls()`/后台 Future 取消；`main` 增加 `--smoke-test`** | **@wyhsy** |
 | **v1.3** | **2026-12-24** | **难度参数重标定：hard 改为根400/内部200、expert 改为根1000/内部300（仍 depth2）；多开局复测 hard 7-1 normal、expert 6-2 hard** | **@wyhsy** |
 | **v1.4** | **2026-12-24** | **easy 改为仅位置权值评估；`search` 新增 `deep_candidate_limit`/`deep_inner_limit`；expert 改为宽 depth2 + depth3 精修（32/64），多开局复测 6-2 hard** | **@wyhsy** |
+| **v1.5** | **2026-12-26** | **终局判定按题目册修正：`game_result(board, turn)` 接收轮到走子方，轮到方无棋可走判负；移除 `DRAW`/和棋。同步 `ui.py`、`ai_search.py`、`tools/` 与 `test/test_rule.py`** | **@guoyi1005（组长 @wyhsy 同意）** |

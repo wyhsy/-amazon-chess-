@@ -28,7 +28,7 @@ from ai_eval import DEFAULT_WEIGHTS, Evaluator  # noqa: E402
 from ai_search import last_stats, search  # noqa: E402
 from board import BLACK, WHITE, initial_board  # noqa: E402
 from rule import (  # noqa: E402
-    BLACK_WIN, DRAW, WHITE_WIN, apply_move, game_result, is_legal, legal_moves,
+    BLACK_WIN, WHITE_WIN, apply_move, game_result, is_legal, legal_moves,
 )
 
 #: 耗时实验用的配置（名称 -> search 参数）
@@ -112,14 +112,11 @@ def _play_game(white_cfg: dict, black_cfg: dict, max_plies: int) -> dict:
     """一局自对弈；white_cfg / black_cfg 为传给 search 的参数。"""
     board = initial_board()
     for ply in range(max_plies):
-        result = game_result(board)
-        if result is not None:
-            if result == WHITE_WIN:
-                return {"winner": "W", "plies": ply, "reason": "终局"}
-            if result == BLACK_WIN:
-                return {"winner": "B", "plies": ply, "reason": "终局"}
-            return {"winner": "D", "plies": ply, "reason": "终局"}
         color = WHITE if ply % 2 == 0 else BLACK
+        result = game_result(board, color)
+        if result is not None:
+            winner = "W" if result == WHITE_WIN else "B"
+            return {"winner": winner, "plies": ply, "reason": "终局"}
         cfg = white_cfg if color == WHITE else black_cfg
         move = search(board, color, time_limit=None, **cfg)
         if move is None:

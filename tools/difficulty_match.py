@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 
 from ai_search import DIFFICULTY_SETTINGS, search  # noqa: E402
 from board import BLACK, WHITE, initial_board  # noqa: E402
-from rule import apply_move, game_result, legal_moves  # noqa: E402
+from rule import WHITE_WIN, apply_move, game_result, legal_moves  # noqa: E402
 
 
 def make_opening(seed: int, plies: int = 4) -> list:
@@ -43,10 +43,10 @@ def play(white_level: str, black_level: str, board: list, max_plies: int) -> str
     """返回 'W' / 'B' / 'D'。"""
     board = list(board)
     for ply in range(max_plies):
-        result = game_result(board)
-        if result is not None:
-            return {1: "W", -1: "B", 0: "D"}.get(int(result), "D")
         color = WHITE if ply % 2 == 0 else BLACK
+        result = game_result(board, color)
+        if result is not None:
+            return "W" if result == WHITE_WIN else "B"
         level = white_level if color == WHITE else black_level
         move = search(board, color, **DIFFICULTY_SETTINGS[level])
         if move is None:

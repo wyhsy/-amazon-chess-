@@ -200,12 +200,9 @@ def _negamax(board, color: int, depth: int, alpha: int, beta: int,
 
     if ctx["cancel"] is not None and ctx["cancel"].is_set():
         raise _Timeout
-    mine = has_any_move(board, color)
-    theirs = has_any_move(board, _other(color))
-    if not mine:
-        return -MATE + ply if theirs else 0
-    if not theirs:
-        return MATE - ply
+    # 题目册第 3 条：轮到走子的一方无棋可走才判负；对方此刻有没有棋不影响本节点。
+    if not has_any_move(board, color):
+        return -MATE + ply
     if depth <= 0:
         return eval_fn(board, color) + TEMPO
 
