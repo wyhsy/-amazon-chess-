@@ -25,7 +25,6 @@ import pygame
 from board import ARROW, BLACK, BOARD_SIZE, EMPTY, WHITE, at, idx, initial_board
 from rule import (
     BLACK_WIN,
-    DRAW,
     WHITE_WIN,
     Move,
     apply_move,
@@ -40,9 +39,12 @@ MARGIN = 40
 BG = "#112c2b"
 PANEL = "#193735"
 GOLD = "#efc078"
+LAST_MOVE_FILL = "#8fc7e8"      # 上一步足迹：浅蓝底 + 深蓝边框，明显但不和金色选中态混淆
+LAST_MOVE_LINE = "#1d5f80"
 INK = "#f7f3e5"
 MUTED = "#adc7bf"
 LEVELS = {"easy": "简单", "normal": "普通", "hard": "困难", "expert": "专家"}
+DIALOG_RECT = pygame.Rect(285, 215, 380, 210)
 
 
 def load_font(size, bold=False):
@@ -57,10 +59,15 @@ def load_font(size, bold=False):
     return pygame.font.Font(None, size)
 
 
+def cell_name(cell):
+    """(r, c) -> 棋盘上的坐标名，如 (0, 6) -> 'G10'。"""
+    r, c = cell
+    return f"{chr(65 + c)}{10 - r}"
+
+
 RESULT_TEXT = {
     WHITE_WIN: "白方获胜",
     BLACK_WIN: "黑方获胜",
-    DRAW: "和棋",
 }
 
 
@@ -86,11 +93,12 @@ class GameUI:
         self.arrow_targets = []     # 已选落点后的合法箭位
         self.message = ""           # 状态栏提示
         self.game_over = False
-        self.result = None          # None / DRAW / WHITE_WIN / BLACK_WIN
+        self.show_result = False   # 结算弹窗是否显示
+        self.result = None          # None / WHITE_WIN / BLACK_WIN
         self.ai_thinking = False
         self.running = True
         self.history = []           # 悔棋用：每步之前的 (board, turn, game_over, result, last_move)
-        self.last_move = None       # 最后一步 Move，绘制绿色标记
+        self.last_move = None       # 最后一步 Move，用淡绿细边框标记
         self.ai_thread = None       # 后台搜索线程
         self.ai_result = None       # 后台搜索结果
         self.ai_color = None        # 本次 AI 走棋方
@@ -124,6 +132,7 @@ class GameUI:
         """重新开局（棋盘、回合、选中状态全部重置）。"""
         self.stop_search.set()
         self.confirm = False
+        self.show_result = False
         self.mode, self.human_color, self.difficulty = self.options
         self.board = initial_board()
         self.turn = WHITE
@@ -161,6 +170,9 @@ class GameUI:
     def cancel_selection(self) -> None:
         """右键 / ESC：退回上一步。"""
         self.confirm = False
+        if self.show_result:
+            self.show_result = False
+            return
         if self.pending_move is not None:
             self.pending_move = None
             self.arrow_targets = []
@@ -201,9 +213,10 @@ class GameUI:
         self._clear_selection()
         self.message = ""
 
-        self.result = game_result(self.board)
+        self.result = game_result(self.board, self.turn)
         if self.result is not None:
             self.game_over = True
+            self.show_result = True
             self.message = f"{RESULT_TEXT[self.result]}，按 R 再来一局"
 
     def undo(self) -> None:
@@ -228,6 +241,7 @@ class GameUI:
             # pve：如果撤完轮到 AI，再撤一步，直到回到人类回合
             if self.mode != "pve" or self.turn == self.human_color:
                 break
+        self.show_result = False
         self.message = "已悔棋"
 
     # ------------------------------------------------------------------ 点击处理
@@ -278,6 +292,15 @@ class GameUI:
             self.message = "请选择己方棋子"
 
     def handle_click(self, pos: tuple[int, int]) -> None:
+        if self.show_result:
+            for rect, action, _ in self.dialog_buttons():
+                if rect.collidepoint(pos):
+                    if action == "again":
+                        self.new_game()
+                    else:
+                        self.show_result = False
+                    return
+            return
         for rect, group, value, label in self.controls():
             if rect.collidepoint(pos):
                 if group == "undo":
@@ -345,8 +368,9 @@ class GameUI:
         self.ai_elapsed = 0.0
 
         if move is None:
-            self.result = game_result(self.board)
+            self.result = game_result(self.board, self.turn)
             self.game_over = self.result is not None
+            self.show_result = self.game_over
             self.message = f"{RESULT_TEXT.get(self.result, 'AI 无棋可走')}，按 R 再来一局"
             return
 
@@ -370,8 +394,9 @@ class GameUI:
             self.ai_thinking = False
 
         if move is None:
-            self.result = game_result(self.board)
+            self.result = game_result(self.board, self.turn)
             self.game_over = True
+            self.show_result = True
             self.message = f"{RESULT_TEXT.get(self.result, 'AI 无棋可走')}，按 R 再来一局"
             return
 
@@ -391,6 +416,36 @@ class GameUI:
                 yield pygame.Rect(664 + step*i, y, step-6, 38), group, value, label
         yield pygame.Rect(664, 468, 262, 46), "start", None, "确认重新开局" if self.confirm else "开始新对局"
         yield pygame.Rect(664, 524, 262, 40), "undo", None, "悔棋    U"
+
+    def dialog_buttons(self):
+        """结算弹窗按钮：(rect, action, label)。"""
+        x = DIALOG_RECT.x + 30
+        y = DIALOG_RECT.bottom - 70
+        return [
+            (pygame.Rect(x, y, 150, 46), "cancel", "取消"),
+            (pygame.Rect(x + 170, y, 150, 46), "again", "再来一局"),
+        ]
+
+    def draw_result_dialog(self):
+        """对局结束后的结算弹窗：显示胜负 + 取消 / 再来一局。"""
+        shade = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 130))
+        self.screen.blit(shade, (0, 0))
+        draw = pygame.draw
+        draw.rect(self.screen, PANEL, DIALOG_RECT, border_radius=14)
+        draw.rect(self.screen, GOLD, DIALOG_RECT, 2, border_radius=14)
+        self.text("对局结束", DIALOG_RECT.centerx, DIALOG_RECT.y + 32, 15, MUTED, True)
+        self.text(RESULT_TEXT[self.result], DIALOG_RECT.centerx, DIALOG_RECT.y + 84, 28, GOLD, True)
+        mouse = pygame.mouse.get_pos()
+        for rect, action, label in self.dialog_buttons():
+            if action == "again":
+                fill = "#fae1ad" if rect.collidepoint(mouse) else GOLD
+                color = BG
+            else:
+                fill = "#40655f" if rect.collidepoint(mouse) else "#294b48"
+                color = INK
+            draw.rect(self.screen, fill, rect, border_radius=8)
+            self.text(label, rect.centerx, rect.centery, 17, color, True)
 
     def text(self, msg, x, y, size=15, color=INK, center=False):
         surf = self.fonts[size].render(msg, True, color)
@@ -418,15 +473,18 @@ class GameUI:
             box = pygame.Rect(x,y,CELL,CELL)
             pos = u,v = box.center
             tile = "#ede5ce" if (r+c)%2 == 0 else "#83a99b"
-            if self.last_move and cell in (self.last_move.src, self.last_move.dst, self.last_move.arrow):
-                tile = "#d2bc79"
             if self.pending_move and cell == self.pending_move[1]:
                 value = self.turn
             if self.pending_move and cell == self.pending_move[0]:
                 value = EMPTY
-            if cell == self.selected or (self.pending_move and cell == self.pending_move[1]):
+            # 金色只给当前操作的那一格：选子时亮棋子格，选完落点后只亮落点
+            if cell == (self.pending_move[1] if self.pending_move else self.selected):
                 tile = GOLD
+            elif self.last_move and cell in (self.last_move.src, self.last_move.dst, self.last_move.arrow):
+                tile = LAST_MOVE_FILL
             draw.rect(self.screen, tile, box)
+            if self.pending_move and cell == self.pending_move[0]:
+                draw.circle(self.screen, GOLD, pos, 5)
             if value == ARROW:
                 draw.circle(self.screen, "#9d4936", pos, 14)
                 for sign in (-1,1):
@@ -443,6 +501,8 @@ class GameUI:
                 draw.line(self.screen, mark,(u-7,v+8),(u+7,v+8),2)
             elif cell in (self.arrow_targets if self.pending_move else self.piece_targets):
                 draw.circle(self.screen, "#b04827" if self.pending_move else "#216383", pos, 8, 3 if self.pending_move else 0)
+            if self.last_move and cell in (self.last_move.src, self.last_move.dst, self.last_move.arrow):
+                draw.rect(self.screen, LAST_MOVE_LINE, box, 2, border_radius=6)
             if cell == hover and self._is_human_turn():
                 draw.rect(self.screen, "#35665c", box, 2)
 
@@ -462,7 +522,11 @@ class GameUI:
         if self.ai_thinking:
             tip = f"AI 思考中   {self.ai_elapsed:.1f} 秒"
         self.text(tip,664,167,17)
-        draw.line(self.screen, "#395956", (664,195),(926,195))
+        if self.last_move:
+            lm = self.last_move
+            mover = "白" if self.turn == BLACK else "黑"
+            self.text(f"上一步 {mover} {cell_name(lm.src)}→{cell_name(lm.dst)} 箭{cell_name(lm.arrow)}", 664, 186, 13, LAST_MOVE_FILL)
+        draw.line(self.screen, "#395956", (664,203),(926,203))
         for label,y in (("对战模式",221),("选择执子",298),("AI 难度",375)):
             self.text(label,664,y,15,MUTED)
         for rect,group,value,label in self.controls():
@@ -483,6 +547,8 @@ class GameUI:
         self.screen.fill(BG)
         self.draw_board()
         self.draw_status()
+        if self.show_result:
+            self.draw_result_dialog()
 
     def run(self) -> None:
         """进入主循环，阻塞直到窗口关闭。"""

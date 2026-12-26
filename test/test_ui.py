@@ -16,8 +16,8 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
 import pytest
 
-from board import ARROW, BLACK, EMPTY, WHITE, idx, initial_board
-from rule import piece_targets, shot_targets
+from board import ARROW, BLACK, EMPTY, WHITE, empty_board, idx, initial_board
+from rule import WHITE_WIN, piece_targets, shot_targets
 from ui import GameUI
 
 
@@ -172,5 +172,56 @@ def test_pve_undo_returns_to_human_turn():
         assert ui.turn == WHITE, "悔棋后应回到人类回合"
         assert ui.board == initial_board()
         assert ui.board.count(ARROW) == 0
+    finally:
+        pygame.quit()
+
+
+def _game_over_ui():
+    """构造一个“白方再走一步就获胜”的局面：黑方棋子被围死在 (0,0)。"""
+    ui = GameUI(mode="pvp")
+    board = empty_board()
+    board[idx(4, 4)] = WHITE
+    board[idx(0, 0)] = BLACK
+    for r in range(0, 2):
+        for c in range(0, 2):
+            if (r, c) != (0, 0):
+                board[idx(r, c)] = ARROW
+    ui.board = board
+    dst, arrow = _first_move(ui, (4, 4))
+    ui.click_cell(4, 4)
+    ui.click_cell(*dst)
+    ui.click_cell(*arrow)
+    return ui
+
+
+def test_game_over_dialog_cancel():
+    """终局弹窗：取消只关掉弹窗，棋局保持已结束；弹窗打开时棋盘不响应点击。"""
+    ui = _game_over_ui()
+    try:
+        assert ui.game_over and ui.show_result and ui.result == WHITE_WIN
+        buttons = {action: rect for rect, action, _ in ui.dialog_buttons()}
+        assert set(buttons) == {"cancel", "again"}
+        ui._render()
+
+        before = ui.board[:]
+        x, y = ui.cell_to_xy(4, 5)
+        ui.handle_click((x + 20, y + 20))
+        assert ui.selected is None and ui.board == before, "弹窗打开时棋盘不应响应"
+
+        ui.handle_click(buttons["cancel"].center)
+        assert not ui.show_result and ui.game_over and ui.board == before
+    finally:
+        pygame.quit()
+
+
+def test_game_over_dialog_again_restarts():
+    """终局弹窗：再来一局真的会重开（棋盘、回合、历史全部复位）。"""
+    ui = _game_over_ui()
+    try:
+        assert ui.game_over and ui.show_result
+        again = next(rect for rect, action, _ in ui.dialog_buttons() if action == "again")
+        ui.handle_click(again.center)
+        assert not ui.show_result and not ui.game_over
+        assert ui.board == initial_board() and ui.turn == WHITE and ui.history == []
     finally:
         pygame.quit()

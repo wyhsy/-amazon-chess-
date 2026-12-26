@@ -10,9 +10,9 @@
 - **项目**：亚马逊棋（Amazon Chess）人机博弈程序。
 - **棋盘**：10×10，黑白各 4 枚“亚马逊”，走法与国际象棋的皇后相同（8 方向任意距离）。
 - **一回合**：先移动一枚己方棋子，再从落点射一支箭；箭头变成永久障碍。
-- **胜负**：轮到某方时无任何合法走法，该方判负；双方都无路可走为和棋。
+- **胜负**：某方走完后，轮到走子的一方无任何合法走法，该方判负（题目册没有和棋条款）。
 - **技术栈**：Python 3.11 + Pygame + pytest；核心算法 Minimax + Alpha-Beta。
-- **交付**：可运行的人人/人机对战界面、45 个自动化测试、AI 三档难度、路演讲解稿。
+- **交付**：可运行的人人/人机对战界面、59 个自动化测试、AI 四档难度、路演讲解稿与报告素材。
 
 ---
 
@@ -23,7 +23,7 @@
    - **移动**：选一枚己方棋子，沿 8 个方向（横、竖、斜）走任意距离，路径上不能有棋子或箭头；
    - **射箭**：从落点再沿 8 个方向射一支箭，规则同上；箭落下的格子永久变成障碍。
 3. 棋子和箭头都不可通过、不可落子；**不能吃子**。
-4. 轮到某方时如果一枚棋子都动不了，该方输；双方都动不了为和棋。
+4. 某方走完后，轮到走子的一方如果一枚棋子都动不了，该方输（题目册没有和棋条款；自己走完被困住不算输，要等轮到自己）。
 5. 题目册只规定“行棋方法与皇后相同”，**没有马步**。
 
 > 判断终局只需要看“棋子能不能移动”：如果某枚棋子能从 A 走到 B，那么把箭射回 A 一定合法，所以“有棋子能移动”等价于“存在完整合法走法”。
@@ -132,15 +132,14 @@ def has_any_move(board, color):
             return True
     return False
 
-def game_result(board):
-    white_can = has_any_move(board, WHITE)
-    black_can = has_any_move(board, BLACK)
-    if not white_can and not black_can: return DRAW
-    if not white_can: return BLACK_WIN
-    if not black_can: return WHITE_WIN
-    return None
+def game_result(board, turn):
+    """turn = 当前轮到走子的一方；轮到方无棋可走则对方胜。"""
+    if has_any_move(board, turn):
+        return None
+    return BLACK_WIN if turn == WHITE else WHITE_WIN
 ```
 
+- 题目册第 3 条：只看**轮到走子的一方**能否走子；没有和棋条款。
 - `has_any_move` 只检查“棋子能否移动”，不检查射箭；理由见第 1 节。
 - `territory()` 只给 AI 估值/界面显示用，**不判胜负**（题目册没有领地胜负规则）。
 
@@ -153,7 +152,7 @@ def game_result(board):
 - 不能穿棋子/箭头、没有马步；
 - 非法走法（射自己落点、起点非己方、越界）；
 - `do_move/undo_move` 三元组完全还原；
-- 8 箭头围死判负、双方无路和棋；
+- 8 箭头围死判负、自己被困但未轮到自己时对局继续、双方无路时轮到方判负；
 - 50 步随机对局：每步合法、不吃子、箭头数等于步数。
 
 ---
@@ -341,15 +340,16 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 ## 8. 测试与质量
 
-### 8.1 测试分布（共 45 条）
+### 8.1 测试分布（共 59 条）
 
 | 文件 | 数量 | 内容 |
 | --- | --- | --- |
-| `test/test_rule.py` | 19 | 规则、走法、终局、边界、随机对局 |
+| `test/test_rule.py` | 20 | 规则、走法、终局（无和棋）、边界、随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、位置表、自定义权重 |
-| `test/test_search.py` | 8 | 合法走法、None、不改棋盘、超时、候选裁剪、难度 |
-| `test/test_ui.py` | 10 | 无头点击状态机、非法提示、取消、重开、pve AI、悔棋 |
+| `test/test_search.py` | 10 | 合法走法、None、不改棋盘、超时、候选裁剪、难度 |
+| `test/test_ui.py` | 12 | 无头点击状态机、非法提示、取消、重开、pve AI、悔棋、终局弹窗 |
 | `test/test_smoke.py` | 2 | 环境自检 |
+| `test/test_integration.py` | 7 | 完整对局、四档后台搜索、重开/悔棋取消搜索 |
 
 ### 8.2 无头 UI 测试
 
@@ -360,7 +360,7 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 ### 8.3 验收命令
 
 ```powershell
-python -m pytest -q                 # 47 passed
+python -m pytest -q                 # 59 passed
 python tools/random_game.py 200     # 控制台随机对局
 python main.py --mode pvp           # 手动完整一局
 python main.py --difficulty hard    # 人机困难档
@@ -373,7 +373,7 @@ python main.py --difficulty hard    # 人机困难档
 ### 9.1 演示前检查
 
 1. 进入仓库目录，激活 `.venv`；
-2. `python -m pytest -q` 确认 47 passed（可提前跑好，避免现场等）；
+2. `python -m pytest -q` 确认 59 passed（可提前跑好，避免现场等）；
 3. 准备备用录屏：pvp 一局 + pve 一局。
 
 ### 9.2 演示步骤
@@ -429,7 +429,7 @@ A：搜索前先拿一条合法走法做保底；每 512 节点检查时限，�
 A：依赖方向约束。UI 只关心“给我一条走法”，估值属于 AI 内部细节；这样换估值函数不需要改 UI。
 
 **Q9：终局怎么判？**
-A：`has_any_move` 检查当前方是否还有棋子能移动；不能移动判负，双方都不能移动判和棋。`territory` 只用于估值，不判胜负。
+A：某方走完后，用 `has_any_move` 检查**轮到走子的一方**是否还有棋子能移动；不能移动则该方判负（题目册没有和棋条款）。`territory` 只用于估值，不判胜负。
 
 **Q10：如果要做更强 AI，下一步做什么？**
 A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历史启发）、继续调评估特征和权重；线程化已经在 UI 里实现。
@@ -443,8 +443,8 @@ A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历
 | 游戏规则 | @xiong681 | 棋盘表示、走法生成、终局判定、边界测试 |
 | 界面设计 | @guoyi1005 | 三段式交互、高亮、非法提示、pve 流程 |
 | AI 算法 | @wyhsy | Minimax、Alpha-Beta、迭代加深、时限、性能数据 |
-| 评估策略 | @qiqiyuexi | 五个特征（机动性/领地/位置/压迫/空间）、权重调优 |
-| 测试与总结 | 组长 @wyhsy | 47 个测试、验收数据、问题与改进 |
+| 评估策略 | @qiqiyuexi | 六个特征（机动性/领地/位置/压迫/空间/安全）、权重调优 |
+| 测试与总结 | 组长 @wyhsy | 59 个测试、验收数据、问题与改进 |
 
 > 路演建议：每人讲自己负责的模块 2~3 分钟，组长串场并做现场演示；提前准备一局 pvp 和一局 pve 的录屏，防止现场环境问题。
 
