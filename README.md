@@ -4,7 +4,7 @@
 
 ## 合并版快速开始
 
-Windows 64 位压缩包（v1.1.0）请从 [GitHub Releases](https://github.com/wyhsy/-amazon-chess-/releases/latest) 下载：解压整个压缩包后双击 `AmazonChess.exe`（或「启动-普通/困难/专家/人人对战.bat」）。源码运行请先进入含 main.py 的目录。Linux 建议安装 Noto Sans CJK，Windows 默认使用微软雅黑。
+Windows 64 位压缩包（v1.2.0）请从 [GitHub Releases](https://github.com/wyhsy/-amazon-chess-/releases/latest) 下载：解压整个压缩包后双击 `AmazonChess.exe`（或「启动-普通/困难/专家/人人对战.bat」）。源码运行请先进入含 main.py 的目录。Linux 建议安装 Noto Sans CJK，Windows 默认使用微软雅黑。
 
 默认人机普通档，白方先手。右侧可选择对战模式、执子和难度，点击「开始新对局」生效。已有走子时再按一次按钮确认。左键选棋、点蓝色落点、点橙色圆环射箭。右键或 Esc 撤销选择。U 悔棋，R 立即重开。AI 思考时也可悔棋或重开。
 
@@ -33,7 +33,7 @@ python main.py --color black        # 人类执黑，AI 先手
 测试与工具：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q          # 56 passed
+.\.venv\Scripts\python.exe -m pytest -q          # 59 passed
 .\.venv\Scripts\python.exe tools\random_game.py 200
 .\.venv\Scripts\python.exe tools\benchmark.py timing       # 深度/宽度耗时表
 .\.venv\Scripts\python.exe tools\benchmark.py weight-timing # 权重耗时表
@@ -53,15 +53,18 @@ python main.py --color black        # 人类执黑，AI 先手
 ├── ai_search.py         # Minimax + Alpha-Beta + 迭代加深 + 时限
 ├── ui.py                # Pygame 渲染、三段式点击、pve
 ├── test/
-│   ├── test_rule.py     # 19 条：规则、边界、终局、随机对局
+│   ├── test_rule.py     # 20 条：规则、边界、终局（无和棋）、随机对局
 │   ├── test_eval.py     # 8 条：零和、纯函数、位置表
 │   ├── test_search.py   # 10 条：合法走法、超时、权重、难度入口
-│   ├── test_ui.py       # 10 条：无头点击状态机、pve
-│   └── test_smoke.py    # 2 条：环境自检
+│   ├── test_ui.py       # 12 条：无头点击状态机、pve、终局弹窗
+│   ├── test_smoke.py    # 2 条：环境自检
+│   └── test_integration.py # 7 条：完整对局、面板、后台搜索取消
 ├── tools/selfplay.py    # 自对弈
 ├── tools/random_game.py # 控制台随机对局（无界面规则演示）
 ├── tools/benchmark.py   # 深度/权重强度与耗时对比实验
+├── tools/difficulty_match.py # 多开局难度强度验证
 ├── docs/
+│   ├── REPORT-MATERIALS.md # 项目报告素材（综合）
 │   ├── WALKTHROUGH.md   # 从零到有完整手册（先读这个）
 │   ├── experiments.md   # 深度/权重对比实验数据
 │   ├── PROGRESS.md      # 进度对接（队友看这个）
@@ -115,13 +118,14 @@ python main.py --color black        # 人类执黑，AI 先手
 | hard | 2 | 5 秒 | 400 / 200 | 完整评估 |
 | expert | 3 | 10 秒 | 1000 / 300（depth3 精修 32 / 64） | 先宽 depth2，再对前 32 根候选深度精修 |
 
-使用每次搜索独立的置换表、杀手走法与历史启发。2026-12-24 用多开局复测（4 个随机 4 步开局 × 双色，每对 8 局）：**normal 8-0 easy，hard 7-1 normal，expert 6-2 hard**；旧版本实验结果保留在 `docs/experiments.md`。历史会议、计划和路演材料仅供参考。
+使用每次搜索独立的置换表、杀手走法与历史启发。2026-12-24 用多开局复测（4 个随机 4 步开局 × 双色，每对 8 局）：**normal 8-0 easy，hard 7-1 normal，expert 6-2 hard**；2026-12-26 合并终局判定修正（题目册口径：轮到走子方无路可走判负，无和棋）与结束弹窗；旧版本实验结果保留在 `docs/experiments.md`。
 
 ## 文档索引
 
 | 文档 | 用途 |
 | --- | --- |
-| `docs/interface.md` | 接口契约 v1.4（含合并版 `weights`/`cancel`/`expert`/UI 面板与难度参数） |
+| `docs/interface.md` | 接口契约 v1.5（含 `game_result(board, turn)` 终局修正、`weights`/`cancel`/`expert`/UI 面板） |
+| `docs/REPORT-MATERIALS.md` | **项目报告素材总汇**（写报告先看这份） |
 | `docs/PROGRESS.md` | 当前进度对接（最新状态、运行、注意事项） |
 | `docs/experiments.md` | 深度/权重/耗时对比实验数据 |
 | `docs/WALKTHROUGH.md` | 从零到有手册（部分内容基于旧版，以代码为准） |

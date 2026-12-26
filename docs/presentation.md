@@ -12,7 +12,7 @@
 - **一回合**：先移动一枚己方棋子，再从落点射一支箭；箭头变成永久障碍。
 - **胜负**：某方走完后，轮到走子的一方无任何合法走法，该方判负（题目册没有和棋条款）。
 - **技术栈**：Python 3.11 + Pygame + pytest；核心算法 Minimax + Alpha-Beta。
-- **交付**：可运行的人人/人机对战界面、45 个自动化测试、AI 三档难度、路演讲解稿。
+- **交付**：可运行的人人/人机对战界面、59 个自动化测试、AI 四档难度、路演讲解稿与报告素材。
 
 ---
 
@@ -340,15 +340,16 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 
 ## 8. 测试与质量
 
-### 8.1 测试分布（共 45 条）
+### 8.1 测试分布（共 59 条）
 
 | 文件 | 数量 | 内容 |
 | --- | --- | --- |
-| `test/test_rule.py` | 19 | 规则、走法、终局、边界、随机对局 |
+| `test/test_rule.py` | 20 | 规则、走法、终局（无和棋）、边界、随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、位置表、自定义权重 |
-| `test/test_search.py` | 8 | 合法走法、None、不改棋盘、超时、候选裁剪、难度 |
-| `test/test_ui.py` | 10 | 无头点击状态机、非法提示、取消、重开、pve AI、悔棋 |
+| `test/test_search.py` | 10 | 合法走法、None、不改棋盘、超时、候选裁剪、难度 |
+| `test/test_ui.py` | 12 | 无头点击状态机、非法提示、取消、重开、pve AI、悔棋、终局弹窗 |
 | `test/test_smoke.py` | 2 | 环境自检 |
+| `test/test_integration.py` | 7 | 完整对局、四档后台搜索、重开/悔棋取消搜索 |
 
 ### 8.2 无头 UI 测试
 
@@ -359,7 +360,7 @@ UI 只调 `search_by_difficulty(board, color, difficulty)`，不需要知道内�
 ### 8.3 验收命令
 
 ```powershell
-python -m pytest -q                 # 47 passed
+python -m pytest -q                 # 59 passed
 python tools/random_game.py 200     # 控制台随机对局
 python main.py --mode pvp           # 手动完整一局
 python main.py --difficulty hard    # 人机困难档
@@ -372,7 +373,7 @@ python main.py --difficulty hard    # 人机困难档
 ### 9.1 演示前检查
 
 1. 进入仓库目录，激活 `.venv`；
-2. `python -m pytest -q` 确认 47 passed（可提前跑好，避免现场等）；
+2. `python -m pytest -q` 确认 59 passed（可提前跑好，避免现场等）；
 3. 准备备用录屏：pvp 一局 + pve 一局。
 
 ### 9.2 演示步骤
@@ -442,8 +443,8 @@ A：置换表（缓存重复局面）、更好的走法排序（杀手走法/历
 | 游戏规则 | @xiong681 | 棋盘表示、走法生成、终局判定、边界测试 |
 | 界面设计 | @guoyi1005 | 三段式交互、高亮、非法提示、pve 流程 |
 | AI 算法 | @wyhsy | Minimax、Alpha-Beta、迭代加深、时限、性能数据 |
-| 评估策略 | @qiqiyuexi | 五个特征（机动性/领地/位置/压迫/空间）、权重调优 |
-| 测试与总结 | 组长 @wyhsy | 47 个测试、验收数据、问题与改进 |
+| 评估策略 | @qiqiyuexi | 六个特征（机动性/领地/位置/压迫/空间/安全）、权重调优 |
+| 测试与总结 | 组长 @wyhsy | 59 个测试、验收数据、问题与改进 |
 
 > 路演建议：每人讲自己负责的模块 2~3 分钟，组长串场并做现场演示；提前准备一局 pvp 和一局 pve 的录屏，防止现场环境问题。
 

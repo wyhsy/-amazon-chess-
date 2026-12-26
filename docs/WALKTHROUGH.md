@@ -12,7 +12,7 @@
 - **一回合**：先移动一枚己方棋子，再从落点射一支箭；箭头变成永久障碍。
 - **胜负**：某方走完后，轮到走子的一方无任何合法走法，该方判负（题目册没有和棋条款）。领地只用于 AI 估值，**不判胜负**。
 - **技术栈**：Python 3.9+、Pygame、pytest；AI 使用 Minimax + Alpha-Beta。
-- **最终形态**：人人对战（pvp）、人机对战（pve，三档难度）、47 个自动化测试、完整路演材料。
+- **最终形态**：人人对战（pvp）、人机对战（pve，四档难度）、59 个自动化测试、完整路演材料与报告素材。
 
 ---
 
@@ -61,7 +61,7 @@ python main.py --color black        # 人类执黑，AI 先手
 ### 3.3 测试与工具
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q        # 47 项（非 UI 39 项本地全绿）
+.\.venv\Scripts\python.exe -m pytest -q        # 59 项（规则/评估/搜索/UI/冒烟/集成）
 .\.venv\Scripts\python.exe tools\random_game.py 200   # 无界面随机对局
 ```
 
@@ -362,13 +362,14 @@ hard 档开局会卡约 4 秒（同步搜索），状态栏会提前显示提示
 | `test/test_rule.py` | 20 | 开局、走法数、穿子、箭位、do/undo、围死与终局、50 步随机对局 |
 | `test/test_eval.py` | 8 | 零和、纯函数、空棋盘、位置表、中心/角落 |
 | `test/test_search.py` | 10 | 合法走法、无路可走、不修改棋盘、超时、候选裁剪、自定义权重、难度入口 |
-| `test/test_ui.py` | 8 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋 |
+| `test/test_ui.py` | 12 | 无头点击状态机、非法点击、取消、重开、pve AI 走棋、终局弹窗 |
 | `test/test_smoke.py` | 2 | 环境自检 |
+| `test/test_integration.py` | 7 | 完整对局、四档后台搜索、重开/悔棋取消搜索 |
 
 运行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 47 项（非 UI 39 项本地全绿）
+.\.venv\Scripts\python.exe -m pytest -q    # 59 项（规则20+评估8+搜索10+UI12+冒烟2+集成7）
 ```
 
 无头 UI 测试通过 `SDL_VIDEODRIVER=dummy` 创建窗口，不弹真实界面。
@@ -394,7 +395,7 @@ hard 档开局会卡约 4 秒（同步搜索），状态栏会提前显示提示
 ### 12.1 演示前
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q    # 共 47 项；非 UI 39 项本地全绿，UI 8 项受 pygame 字体环境影响
+.\.venv\Scripts\python.exe -m pytest -q    # 共 59 项；本地全绿（无头 UI）
 ```
 
 准备一局 pvp、一局 pve 的录屏备份，防止现场环境问题。
@@ -455,4 +456,4 @@ hard 档开局会卡约 4 秒（同步搜索），状态栏会提前显示提示
 
 ## 15. 一句话总结
 
-**规则用一维棋盘 + 8 方向扫描；估值用 5 个特征；搜索用 negamax + Alpha-Beta + 迭代加深 + 宽候选裁剪；界面用三段式点击；测试覆盖规则、估值、搜索、UI 五层。**
+**规则用一维棋盘 + 8 方向扫描；估值用 6 个特征；搜索用 negamax + Alpha-Beta + 迭代加深 + 宽候选裁剪；界面用三段式点击；测试覆盖规则、估值、搜索、UI、集成五层。**
